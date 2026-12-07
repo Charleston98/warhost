@@ -8,7 +8,7 @@ import { UNIT_TYPES, type UnitTypeId } from '../src/sim/units';
 import { aliveCount, battalionById, CORPSE_TIME, createWorld, flankMultiplier, isDead, isRouting, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
 import { duel } from './battle';
 import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
-import { fortressOf, fortressSpot, setupSkirmish } from '../src/sim/scenario';
+import { fortressOf, fortressSpot, setupSandbox } from '../src/sim/scenario';
 import { addBuilding, buildingById, hpFraction, STARTING_RESOURCES } from '../src/sim/world';
 import { ABILITIES, abilityState, grantXp, LEVEL_XP, maxHp, spellsFor, spellState } from '../src/sim/heroes';
 
@@ -287,7 +287,7 @@ for (let seed = 1; seed <= 50; seed++) {
     const type: BuildingTypeId = owner ? 'orc_fortress' : 'human_fortress';
     check(`seed ${seed} fortress ${owner} fits`, placementProblem(w, owner, type, f.x, f.z, true) === null, String(placementProblem(w, owner, type, f.x, f.z, true)));
   }
-  setupSkirmish(w);
+  setupSandbox(w);
   const stranded = w.battalions.reduce((n, b) => n + b.soldiers.filter((s) => isBlocked(w.map, s.x, s.z)).length, 0);
   check(`seed ${seed} starting armies stand on open ground`, stranded === 0, `${stranded} soldiers in trees or walls`);
   const f0 = fortressOf(w, 0)!, f1 = fortressOf(w, 1)!;
@@ -300,7 +300,7 @@ for (let seed = 1; seed <= 50; seed++) {
 section('Building: placement rules');
 {
   const w = createWorld(4);
-  setupSkirmish(w, { orcBase: false });
+  setupSandbox(w, { orcBase: false });
   const f = fortressOf(w, 0)!;
   const spot = { x: f.x + 2, z: f.z + 13 };
   check('a farm fits next to the fortress', placementProblem(w, 0, 'human_farm', spot.x, spot.z) === null, String(placementProblem(w, 0, 'human_farm', spot.x, spot.z)));
@@ -420,7 +420,7 @@ section('Sieges: battalions can tear down buildings');
 }
 {
   const w = createWorld(1);
-  setupSkirmish(w);
+  setupSandbox(w);
   check('both sides start with the same resources', w.players[0].resources === STARTING_RESOURCES && w.players[1].resources === STARTING_RESOURCES);
 }
 

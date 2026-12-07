@@ -51,3 +51,32 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc3d9; fon
 #hero-panel .xp i { display: block; height: 100%; background: #c9a8ff; }
 #hero-panel .buttons { display: flex; gap: 6px; }
 #hero-panel button { min-width: 112px; }
+/* Modes */
+body.mode-menu #hud, body.mode-menu #help, body.mode-menu #resources, body.mode-menu #spellbook, body.mode-menu #panel, body.mode-menu #hero-panel { display: none !important; }
+body.mode-skirmish .sandbox-only { display: none; }
+/* Menus */
+.overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; background: rgba(12, 10, 8, 0.45); z-index: 50; }
+#main-menu { background: rgba(12, 10, 8, 0.25); }
+.overlay .card { min-width: 380px; max-width: 480px; color: #f4efe3; background: rgba(28, 24, 18, 0.94); border: 1px solid rgba(214, 186, 120, 0.6); border-radius: 10px; padding: 24px 28px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.45); }
+.overlay h1 { margin: 0 0 4px; font-size: 40px; letter-spacing: 0.06em; color: #e8c877; }
+.overlay h1.lose { color: #ff8a73; }
+.overlay h2 { margin: 0 0 14px; color: #e8c877; }
+.overlay .sub { margin: 0 0 18px; color: #d7ceb8; }
+.overlay .hint { margin: 14px 0 0; font-size: 12px; color: #a3977c; }
+.overlay .field { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+.overlay .field > span { width: 84px; color: #b9ad92; font-size: 13px; }
+.overlay .seg { display: flex; border: 1px solid rgba(214, 186, 120, 0.5); border-radius: 6px; overflow: hidden; }
+.overlay .seg button { border: 0; border-radius: 0; background: transparent; padding: 6px 14px; }
+.overlay .seg button.on { background: #6a5430; color: #fff3d0; }
+.overlay button { font: inherit; color: #f4efe3; background: #4a3c26; border: 1px solid rgba(214, 186, 120, 0.6); border-radius: 6px; padding: 8px 16px; cursor: pointer; }
+.overlay button:hover { background: #5e4c30; }
+.overlay button.primary { background: #8a6a2c; border-color: #e8c877; font-weight: 700; }
+.overlay button.primary:hover { background: #a07c34; }
+.overlay button.small { padding: 4px 10px; }
+.overlay input { font: inherit; width: 90px; color: #f4efe3; background: #2f271a; border: 1px solid rgba(214, 186, 120, 0.5); border-radius: 6px; padding: 6px 8px; }
+.overlay .actions { display: flex; gap: 10px; margin-top: 20px; }
+.overlay .actions.column { flex-direction: column; }
+.overlay table { width: 100%; border-collapse: collapse; margin: 6px 0; font-variant-numeric: tabular-nums; }
+.overlay td, .overlay th { padding: 4px 6px; text-align: right; border-bottom: 1px solid rgba(214, 186, 120, 0.2); }
+.overlay td:first-child { text-align: left; color: #b9ad92; }
+.overlay th { color: #e8c877; font-weight: 600; }

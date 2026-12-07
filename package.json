@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "test": "tsx test/sim.test.ts",
     "typecheck": "tsc --noEmit",
-    "deploy": "bash scripts/deploy.sh"
+    "deploy": "bash scripts/deploy.sh",
+    "test:ai": "tsx test/ai.test.ts"
   },
   "dependencies": {
     "three": "^0.187.0"

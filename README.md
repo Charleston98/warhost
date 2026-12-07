@@ -4,7 +4,7 @@ A battle-focused real-time strategy game for the browser: battalions instead of 
 
 Unofficial and original: no names, art, music or rules text from any commercial game.
 
-**Status:** Milestone 3 (heroes and spells). Each side has a hero who levels up from kills and unlocks three abilities, and a spellbook paid for with power points earned in battle. Milestone 2 (base and economy): Each side has a fortress; build farms for income and barracks, archery ranges and stables to train battalions. Milestone 1 (combat): Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
+**Status:** Milestone 4: the first playable release. Pick a side and a difficulty, and destroy the computer's fortress before it destroys yours. Milestone 3 (heroes and spells): Each side has a hero who levels up from kills and unlocks three abilities, and a spellbook paid for with power points earned in battle. Milestone 2 (base and economy): Each side has a fortress; build farms for income and barracks, archery ranges and stables to train battalions. Milestone 1 (combat): Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
 
 | Class | Beats | Loses to |
 | --- | --- | --- |
@@ -14,6 +14,14 @@ Unofficial and original: no names, art, music or rules text from any commercial 
 | Cavalry | Archers, swords | Pikes |
 
 Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced pikes. A battalion that loses too many soldiers routs: it flees, ignores orders and takes extra damage until it rallies.
+
+## Playing
+
+Open the game and choose **Start skirmish**: you lead the Humans or the Orcs against a computer opponent on Easy, Normal or Hard (Hard earns 20% more). Each side starts with a fortress, its hero and two battalions. Build farms and barracks, train an army, and destroy the enemy fortress to win. Fortresses shoot arrows at enemies nearby, so bring enough soldiers.
+
+**Battle sandbox** starts both sides with full armies and no computer opponent; the **Enemy** button sets them attacking. Press **P** for the pause menu.
+
+The game's settings are in the URL (`?mode=skirmish&faction=orcs&foe=humans&ai=hard&seed=42`), so a link reopens the same game.
 
 ## Heroes and spells
 
@@ -43,23 +51,24 @@ Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced
 | H | Halt |
 | 1 2 3 | Hero abilities (hero selected) |
 | Space | Centre on selection, or jump to your fortress |
+| P | Pause menu |
 
-The **Orcs** button in the top-left corner switches the orcs between holding their ground and attacking. **Reset battle** starts again.
-
-URL options: `?seed=12` picks a different map, `?stress` spawns four armies' worth of soldiers per side, and `?attack` starts with the orcs attacking.
+In the sandbox, `&stress` spawns four armies per side and `&attack` starts with the enemy attacking.
 
 ## Development
 
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm test         # headless simulation checks
+npm test         # headless simulation checks (about 20 seconds)
+npm run test:ai  # whole computer-vs-computer games (about 2 minutes)
 npm run build    # type-check and build to dist/
 ```
 
 - `src/sim/` is the game simulation. It is pure TypeScript with no rendering. It runs at a fixed 20 ticks a second, takes all player input as commands, and draws all randomness from a seeded generator, so a game can be replayed from its commands (and later played in lockstep online).
 - `src/render/` is the Three.js view. It reads the simulation and interpolates between ticks.
 - `src/data/` holds unit stats. Balance changes go there, not in code.
+- `src/sim/skirmish-ai.ts` is the computer opponent. It plays through the same commands as a person. `tools/ai-game.ts` runs computer-vs-computer games for tuning.
 - `test/sim.test.ts` covers map invariants, pathfinding, formation movement, every counter matchup for both factions, combat rules, determinism and a 600-soldier performance budget. `test/battle.ts` stages 1-on-1 duels for tests and balance tuning. Every movement or rules change should add a check.
 
 ## Branches and deploys

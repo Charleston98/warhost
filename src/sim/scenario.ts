@@ -1,22 +1,28 @@
-import { BUILDING_TYPES, placementProblem, type BuildingTypeId } from './buildings';
+import { BUILDING_TYPES, placementProblem, type BuildingTypeId, type Faction } from './buildings';
 import type { UnitTypeId } from './units';
 import { addBuilding, spawnBattalion, type World } from './world';
 
-export const FACTIONS: Record<number, {
+export interface FactionKit {
   fortress: BuildingTypeId;
   resource: BuildingTypeId;
   barracks: BuildingTypeId;
+  range: BuildingTypeId;
+  stables: BuildingTypeId;
   army: { pike: UnitTypeId; sword: UnitTypeId; archer: UnitTypeId; cav: UnitTypeId; hero: UnitTypeId };
-}> = {
-  0: {
-    fortress: 'human_fortress', resource: 'human_farm', barracks: 'human_barracks',
+}
+
+export const FACTIONS: Record<Faction, FactionKit> = {
+  humans: {
+    fortress: 'human_fortress', resource: 'human_farm', barracks: 'human_barracks', range: 'human_range', stables: 'human_stables',
     army: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights', hero: 'human_captain' },
   },
-  1: {
-    fortress: 'orc_fortress', resource: 'orc_slaughterhouse', barracks: 'orc_pit',
+  orcs: {
+    fortress: 'orc_fortress', resource: 'orc_slaughterhouse', barracks: 'orc_pit', range: 'orc_range', stables: 'orc_den',
     army: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs', hero: 'orc_warchief' },
   },
 };
+
+export const kitOf = (w: World, owner: number) => FACTIONS[w.players[owner].faction];
 
 /** Fortress position for each side: behind its spawn, away from the middle. */
 export function fortressSpot(w: World, owner: number) {
@@ -25,9 +31,12 @@ export function fortressSpot(w: World, owner: number) {
   return { x: s.x + away * 8, z: s.z };
 }
 
+/** Which way each side faces at the start: towards the middle. */
+export const homeFacing = (w: World, owner: number) => (w.map.spawns[owner].x < w.map.size / 2 ? 0 : Math.PI);
+
 /** Deploy an army: pikes and swords in front, archers behind, cavalry on the wings. */
 export function deployArmy(w: World, owner: number, at: { x: number; z: number }, facing: number, reps = 1) {
-  const a = FACTIONS[owner].army;
+  const a = kitOf(w, owner).army;
   const fwdX = Math.cos(facing), fwdZ = Math.sin(facing);
   const latX = -fwdZ, latZ = fwdX;
   const place = (type: UnitTypeId, fwd: number, lat: number) =>
@@ -49,18 +58,24 @@ export function deployArmy(w: World, owner: number, at: { x: number; z: number }
   place(a.hero, -3, 0);
 }
 
-/**
- * The skirmish start: each side gets a fortress and an army in front of it.
- * The orcs (who don't build yet) also start with a farm and a barracks to raid.
- */
-export function setupSkirmish(w: World, opts: { reps?: number; orcBase?: boolean } = {}) {
+function placeFortresses(w: World, factions: [Faction, Faction]) {
   for (const owner of [0, 1]) {
+    w.players[owner].faction = factions[owner];
     const f = fortressSpot(w, owner);
-    addBuilding(w, owner, FACTIONS[owner].fortress, f.x, f.z);
+    addBuilding(w, owner, FACTIONS[factions[owner]].fortress, f.x, f.z);
   }
+}
+
+/**
+ * The battle sandbox: a fortress and a full army each. The second side also
+ * starts with a farm and a barracks to raid.
+ */
+export function setupSandbox(w: World, opts: { reps?: number; orcBase?: boolean; factions?: [Faction, Faction] } = {}) {
+  placeFortresses(w, opts.factions ?? ['humans', 'orcs']);
   if (opts.orcBase ?? true) {
     const f = fortressSpot(w, 1);
-    for (const [type, dx, dz] of [[FACTIONS[1].resource, 2, -12], [FACTIONS[1].barracks, 2, 13]] as const) {
+    const kit = kitOf(w, 1);
+    for (const [type, dx, dz] of [[kit.resource, 2, -12], [kit.barracks, 2, 13]] as const) {
       if (!placementProblem(w, 1, type, f.x + dx, f.z + dz, true)) addBuilding(w, 1, type, f.x + dx, f.z + dz);
     }
   }
@@ -69,5 +84,19 @@ export function setupSkirmish(w: World, opts: { reps?: number; orcBase?: boolean
   deployArmy(w, 1, { x: east.x - 10, z: east.z }, Math.PI, opts.reps ?? 1);
 }
 
+/** A skirmish: a fortress, the hero and a small guard each. Destroy the enemy fortress to win. */
+export function setupSkirmish(w: World, factions: [Faction, Faction] = ['humans', 'orcs']) {
+  placeFortresses(w, factions);
+  for (const owner of [0, 1]) {
+    const s = w.map.spawns[owner];
+    const facing = homeFacing(w, owner);
+    const a = kitOf(w, owner).army;
+    const fwd = Math.cos(facing);
+    spawnBattalion(w, owner, a.sword, s.x + fwd * 8, s.z - 5, facing);
+    spawnBattalion(w, owner, a.archer, s.x + fwd * 3, s.z + 5, facing);
+    spawnBattalion(w, owner, a.hero, s.x + fwd * 5, s.z + 0.5, facing);
+  }
+}
+
 export const fortressOf = (w: World, owner: number) =>
-  w.buildings.find((b) => b.owner === owner && BUILDING_TYPES[b.type].kind === 'fortress');
+  w.buildings.find((b) => b.owner === owner && BUILDING_TYPES[b.type].kind === 'fortress' && b.destroyedTick < 0);

@@ -7,7 +7,9 @@ import { buildTerrain } from './render/terrain';
 import { BuildingView } from './render/buildings';
 import { runBattleAi } from './sim/ai';
 import { BUILDING_TYPES } from './sim/buildings';
-import { fortressOf, setupSkirmish } from './sim/scenario';
+import { fortressOf, setupSandbox, setupSkirmish } from './sim/scenario';
+import { SkirmishAi } from './sim/skirmish-ai';
+import { readOptions, showEndScreen, showMainMenu, showPauseMenu } from './ui/menus';
 import { CommandPanel } from './ui/panel';
 import { Spellbook } from './ui/spellbook';
 import { EffectsView } from './render/effects';
@@ -15,15 +17,28 @@ import { UNIT_TYPES } from './sim/units';
 import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, step, type Battalion } from './sim/world';
 
 const params = new URLSearchParams(location.search);
-const seed = Number(params.get('seed') ?? 7);
+const options = readOptions();
+// No game chosen yet: show the main menu over a sandbox battle that plays itself.
+const inMenu = options === null;
+const seed = options?.seed ?? Number(params.get('seed') ?? 7);
 const stress = params.has('stress');
 const PLAYER = 0;
 
 // --- Simulation -------------------------------------------------------------
 const world = createWorld(seed);
 const [west] = world.map.spawns;
-setupSkirmish(world, { reps: stress ? 4 : 1 });
-let orcsAttack = params.has('attack');
+let ai: SkirmishAi | null = null;
+if (options?.mode === 'skirmish') {
+  setupSkirmish(world, [options.faction, options.foe]);
+  ai = new SkirmishAi(1, options.difficulty);
+  ai.setup(world);
+} else {
+  setupSandbox(world, { reps: stress ? 4 : 1, factions: options ? [options.faction, options.foe] : ['humans', 'orcs'] });
+}
+let enemyAttacks = params.has('attack') || inMenu;
+let paused = false;
+let ended = false;
+document.body.classList.add(inMenu ? 'mode-menu' : `mode-${options!.mode}`);
 
 // --- Scene ------------------------------------------------------------------
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -95,14 +110,29 @@ spellbook.onFocusHero = (hero) => {
 };
 input.onAim = (x, z, r) => effects.showAim(x === null ? null : world, x ?? 0, z, r);
 const aiBtn = document.getElementById('ai') as HTMLButtonElement;
-const syncAiBtn = () => (aiBtn.textContent = orcsAttack ? 'Orcs: attacking' : 'Orcs: holding');
+const syncAiBtn = () => (aiBtn.textContent = enemyAttacks ? 'Enemy: attacking' : 'Enemy: holding');
 aiBtn.addEventListener('click', () => {
-  orcsAttack = !orcsAttack;
+  enemyAttacks = !enemyAttacks;
   syncAiBtn();
   aiBtn.blur();
 });
 syncAiBtn();
 document.getElementById('reset')!.addEventListener('click', () => location.reload());
+const pause = () => {
+  if (paused || ended || inMenu) return;
+  paused = true;
+  input.startPlacing(null);
+  input.startCasting(null);
+  showPauseMenu(options!, () => (paused = false));
+};
+document.getElementById('menu')!.addEventListener('click', (e) => {
+  (e.target as HTMLElement).blur();
+  pause();
+});
+addEventListener('keydown', (e) => {
+  if (e.key === 'p' || e.key === 'F10') pause();
+});
+if (inMenu) showMainMenu();
 addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     const sel = world.battalions.filter((b) => input.selected.has(b.id));
@@ -117,7 +147,12 @@ addEventListener('keydown', (e) => {
     }
   }
 });
-input.selectAll();
+if (!inMenu) input.selectAll();
+if (options?.mode === 'skirmish') {
+  // Start at home.
+  const f = fortressOf(world, PLAYER);
+  if (f) rts.lookAt(f.x + 14, f.z);
+}
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
@@ -133,15 +168,33 @@ const statsEl = document.getElementById('stats')!;
 let last = performance.now();
 let acc = 0;
 let frames = 0, fpsTime = last, fps = 0, simMs = 0;
+function tick() {
+  if (ai) ai.tick(world);
+  if (enemyAttacks && !ai) {
+    runBattleAi(world, 1);
+    if (inMenu) runBattleAi(world, 0);
+  }
+  step(world);
+}
+
 function frame(now: number) {
   const dt = Math.min(0.25, (now - last) / 1000);
   last = now;
   acc += dt;
   const t0 = performance.now();
   while (acc >= DT) {
-    if (orcsAttack) runBattleAi(world, 1);
-    step(world);
+    if (!paused && !ended) tick();
     acc -= DT;
+  }
+  if (!ended && world.winner !== null && !inMenu) {
+    ended = true;
+    showEndScreen(world, PLAYER, options!);
+  }
+  if (inMenu) {
+    // Slowly circle the battle behind the menu.
+    rts.yaw += dt * 0.05;
+    rts.lookAt(world.map.size / 2, world.map.size / 2);
+    rts.distance = 70;
   }
   input.prune();
   simMs = simMs * 0.9 + (performance.now() - t0) * 0.1;
@@ -171,12 +224,10 @@ requestAnimationFrame(frame);
 Object.assign(window, {
   warhost: {
     world, input, rts, issue, renderer, scene, panel,
+    ai,
     advance: (ticks: number) => {
-      for (let k = 0; k < ticks; k++) {
-        if (orcsAttack) runBattleAi(world, 1);
-        step(world);
-      }
+      for (let k = 0; k < ticks; k++) tick();
     },
-    setOrcsAttack: (on: boolean) => { orcsAttack = on; syncAiBtn(); },
+    setOrcsAttack: (on: boolean) => { enemyAttacks = on; syncAiBtn(); },
   },
 });

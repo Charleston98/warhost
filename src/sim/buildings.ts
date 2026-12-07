@@ -24,6 +24,11 @@ export interface BuildingType {
   buildRadius: number;
   trains: UnitTypeId[];
   builds: BuildingTypeId[];
+  /** Towers: arrows per volley, range, damage per arrow and seconds between volleys. */
+  arrows?: number;
+  arrowRange?: number;
+  arrowDamage?: number;
+  arrowInterval?: number;
 }
 
 export type BuildingTypeId = keyof typeof data;
@@ -61,11 +66,25 @@ export interface Building {
   destroyedTick: number;
 }
 
+export type Faction = 'humans' | 'orcs';
+
+export interface PlayerStats {
+  trained: number;
+  killed: number;
+  lost: number;
+  buildingsLost: number;
+}
+
 export interface Player {
   resources: number;
   /** Spellbook currency, earned from kills. */
   power: number;
-  faction: 'humans' | 'orcs';
+  faction: Faction;
+  /** True once the player's fortress has fallen. */
+  defeated: boolean;
+  /** Income multiplier (1 for people; the hard computer gets a bonus). */
+  incomeMult: number;
+  stats: PlayerStats;
   /** Tick each spell is ready again. */
   spellReady: Record<string, number>;
 }

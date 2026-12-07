@@ -1,0 +1,130 @@
+import type { Faction } from '../sim/buildings';
+import type { Difficulty } from '../sim/skirmish-ai';
+import type { World } from '../sim/world';
+import { TICK_RATE } from '../sim/world';
+
+export type Mode = 'skirmish' | 'sandbox';
+
+export interface GameOptions {
+  mode: Mode;
+  faction: Faction;
+  foe: Faction;
+  difficulty: Difficulty;
+  seed: number;
+}
+
+/** Game options live in the URL, so a reload restarts the same game and links can be shared. */
+export function readOptions(): GameOptions | null {
+  const p = new URLSearchParams(location.search);
+  const mode = p.get('mode');
+  if (mode !== 'skirmish' && mode !== 'sandbox') return null;
+  const f = (v: string | null, d: Faction): Faction => (v === 'humans' || v === 'orcs' ? v : d);
+  const d = p.get('ai');
+  return {
+    mode,
+    faction: f(p.get('faction'), 'humans'),
+    foe: f(p.get('foe'), 'orcs'),
+    difficulty: d === 'easy' || d === 'hard' ? d : 'normal',
+    seed: Number(p.get('seed')) || 7,
+  };
+}
+
+function go(o: GameOptions) {
+  const p = new URLSearchParams({ mode: o.mode, faction: o.faction, foe: o.foe, ai: o.difficulty, seed: String(o.seed) });
+  location.search = p.toString();
+}
+
+const randomSeed = () => 1 + Math.floor(Math.random() * 9999);
+
+function overlay(id: string, html: string): HTMLDivElement {
+  document.getElementById(id)?.remove();
+  const el = document.createElement('div');
+  el.id = id;
+  el.className = 'overlay';
+  el.innerHTML = `<div class="card">${html}</div>`;
+  // Keep clicks on menus away from the game underneath.
+  for (const ev of ['mousedown', 'mouseup', 'click', 'contextmenu', 'wheel'] as const) el.addEventListener(ev, (e) => e.stopPropagation());
+  document.body.appendChild(el);
+  return el;
+}
+
+/** The start screen. */
+export function showMainMenu() {
+  const saved = JSON.parse(localStorage.getItem('warhost-options') ?? '{}') as Partial<GameOptions>;
+  const o: GameOptions = { mode: 'skirmish', faction: saved.faction ?? 'humans', foe: saved.foe ?? 'orcs', difficulty: saved.difficulty ?? 'normal', seed: randomSeed() };
+  const el = overlay(
+    'main-menu',
+    `<h1>Warhost</h1>
+     <p class="sub">Battalions, heroes and spells. Destroy the enemy fortress to win.</p>
+     <div class="field"><span>You lead</span><div class="seg" data-key="faction"><button data-v="humans">Humans</button><button data-v="orcs">Orcs</button></div></div>
+     <div class="field"><span>Against</span><div class="seg" data-key="foe"><button data-v="humans">Humans</button><button data-v="orcs">Orcs</button></div></div>
+     <div class="field"><span>Difficulty</span><div class="seg" data-key="difficulty"><button data-v="easy">Easy</button><button data-v="normal">Normal</button><button data-v="hard">Hard</button></div></div>
+     <div class="field"><span>Map</span><input id="seed" type="number" min="1" max="99999" value="${o.seed}" aria-label="Map number"><button id="reroll" class="small" aria-label="Random map">↻</button></div>
+     <div class="actions"><button id="start" class="primary">Start skirmish</button><button id="sandbox">Battle sandbox</button></div>
+     <p class="hint">Hard: the computer earns 20% more. The sandbox starts both sides with full armies and no computer opponent.</p>`,
+  );
+  const sync = () => {
+    for (const seg of el.querySelectorAll<HTMLElement>('.seg')) {
+      const key = seg.dataset.key as 'faction' | 'foe' | 'difficulty';
+      for (const b of seg.querySelectorAll<HTMLButtonElement>('button')) b.classList.toggle('on', b.dataset.v === o[key]);
+    }
+  };
+  el.querySelectorAll<HTMLElement>('.seg').forEach((seg) =>
+    seg.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      (o as unknown as Record<string, string>)[seg.dataset.key!] = b.dataset.v!;
+      sync();
+    }),
+  );
+  sync();
+  const seedEl = el.querySelector<HTMLInputElement>('#seed')!;
+  el.querySelector('#reroll')!.addEventListener('click', () => (seedEl.value = String(randomSeed())));
+  const start = (mode: Mode) => {
+    o.mode = mode;
+    o.seed = Math.max(1, Math.floor(Number(seedEl.value)) || randomSeed());
+    localStorage.setItem('warhost-options', JSON.stringify({ faction: o.faction, foe: o.foe, difficulty: o.difficulty }));
+    go(o);
+  };
+  el.querySelector('#start')!.addEventListener('click', () => start('skirmish'));
+  el.querySelector('#sandbox')!.addEventListener('click', () => start('sandbox'));
+}
+
+const toMenu = () => (location.search = '');
+
+/** Pause menu. Calls onResume when closed. */
+export function showPauseMenu(o: GameOptions, onResume: () => void) {
+  const el = overlay(
+    'pause-menu',
+    `<h2>Paused</h2>
+     <div class="actions column"><button id="resume" class="primary">Resume</button><button id="restart">Restart</button><button id="quit">Main menu</button></div>
+     <p class="hint">${o.mode === 'skirmish' ? `Skirmish · ${o.faction} against ${o.difficulty} ${o.foe} · map ${o.seed}` : `Battle sandbox · map ${o.seed}`}</p>`,
+  );
+  const close = () => {
+    el.remove();
+    onResume();
+  };
+  el.querySelector('#resume')!.addEventListener('click', close);
+  el.querySelector('#restart')!.addEventListener('click', () => location.reload());
+  el.querySelector('#quit')!.addEventListener('click', toMenu);
+  return close;
+}
+
+/** Victory or defeat, with a summary of the battle. */
+export function showEndScreen(w: World, player: number, o: GameOptions) {
+  const won = w.winner === player;
+  const foe = player === 0 ? 1 : 0;
+  const me = w.players[player].stats, them = w.players[foe].stats;
+  const mins = Math.floor(w.tick / TICK_RATE / 60), secs = Math.floor((w.tick / TICK_RATE) % 60);
+  const row = (label: string, a: number, b: number) => `<tr><td>${label}</td><td>${a}</td><td>${b}</td></tr>`;
+  const el = overlay(
+    'end-screen',
+    `<h1 class="${won ? 'win' : 'lose'}">${won ? 'Victory' : 'Defeat'}</h1>
+     <p class="sub">${won ? 'The enemy fortress has fallen.' : 'Your fortress has fallen.'} ${mins}:${String(secs).padStart(2, '0')}</p>
+     <table><tr><th></th><th>You</th><th>Enemy</th></tr>
+     ${row('Battalions trained', me.trained, them.trained)}${row('Soldiers slain', me.killed, them.killed)}${row('Soldiers lost', me.lost, them.lost)}${row('Buildings lost', me.buildingsLost, them.buildingsLost)}</table>
+     <div class="actions"><button id="again" class="primary">Play again</button><button id="menu">Main menu</button></div>`,
+  );
+  el.querySelector('#again')!.addEventListener('click', () => go({ ...o, seed: randomSeed() }));
+  el.querySelector('#menu')!.addEventListener('click', toMenu);
+}

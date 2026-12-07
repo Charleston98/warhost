@@ -59,4 +59,4 @@ export function counter(attacker: UnitClass | 'magic', target: UnitClass): numbe
 }
 
 /** Damage multiplier against buildings. Foot soldiers tear buildings down; arrows barely scratch them. */
-export const VS_BUILDING: Record<UnitClass | 'magic', number> = { infantry: 1, pike: 0.6, archer: 0.1, cavalry: 0.5, hero: 1.5, magic: 0.2 };
+export const VS_BUILDING: Record<UnitClass | 'magic', number> = { infantry: 0.6, pike: 0.35, archer: 0.08, cavalry: 0.3, hero: 1, magic: 0.15 };

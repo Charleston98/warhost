@@ -144,6 +144,8 @@ export interface World {
   buildings: Building[];
   players: Player[];
   projectiles: Projectile[];
+  /** The player who won (their enemy's fortress fell), or null while the game goes on. */
+  winner: number | null;
   /** Recent ability and spell effects, for drawing only (not part of the game state). */
   effects: Effect[];
   nextId: number;
@@ -162,7 +164,11 @@ export function createWorld(seed: number, mapSize = 128, mapOpts: MapOptions = {
     rng: new Rng(seed ^ 0x9e3779b9),
     battalions: [],
     buildings: [],
-    players: [0, 1, 2, 3].map((i) => ({ resources: STARTING_RESOURCES, power: 0, faction: i % 2 ? 'orcs' : 'humans', spellReady: {} })),
+    players: [0, 1, 2, 3].map((i) => ({
+      resources: STARTING_RESOURCES, power: 0, faction: i % 2 ? 'orcs' : 'humans', defeated: false, incomeMult: 1, spellReady: {},
+      stats: { trained: 0, killed: 0, lost: 0, buildingsLost: 0 },
+    })),
+    winner: null,
     projectiles: [],
     effects: [],
     nextId: 1,
@@ -198,6 +204,25 @@ export const hpFraction = (b: Battalion) => {
   const u = UNIT_TYPES[b.type];
   return b.soldiers.reduce((n, s) => n + (s.alive ? s.hp : 0), 0) / (maxHp(b) * u.soldiers);
 };
+
+/**
+ * Where a battalion's soldiers actually are (their average position), which
+ * can lag its banner. Stragglers far from the banner are left out, so one
+ * lost soldier can't drag the whole battalion back.
+ */
+export function bodyCenter(b: Battalion): Point {
+  for (const r of [15, Infinity]) {
+    let x = 0, z = 0, n = 0;
+    for (const s of b.soldiers) {
+      if (!s.alive || dist(s.x, s.z, b.x, b.z) > r) continue;
+      x += s.x;
+      z += s.z;
+      n++;
+    }
+    if (n) return { x: x / n, z: z / n };
+  }
+  return { x: b.x, z: b.z };
+}
 
 export function formationWidth(b: Battalion): number {
   const u = UNIT_TYPES[b.type];
@@ -359,15 +384,41 @@ function stepEconomy(w: World) {
       b.hp = Math.min(t.hp, b.hp + t.hp * 0.9 * rate);
       continue;
     }
+    if (t.arrows && (w.tick + b.id) % Math.round(t.arrowInterval! * TICK_RATE) === 0) towerVolley(w, b);
     const item = b.queue[0];
     if (item && --item.ticksLeft <= 0) {
       b.queue.shift();
       const p = w.pathfinder.nearestPassable(doorPoint(b), 12) ?? doorPoint(b);
       const fresh = spawnBattalion(w, b.owner, item.unit, p.x, p.z, b.door);
+      w.players[b.owner].stats.trained++;
       if (b.rally) applyMove(w, { type: 'move', owner: b.owner, battalions: [fresh.id], x: b.rally.x, z: b.rally.z });
     }
   }
-  for (let owner = 0; owner < w.players.length; owner++) w.players[owner].resources += incomeOf(w, owner) * DT;
+  for (let owner = 0; owner < w.players.length; owner++) w.players[owner].resources += incomeOf(w, owner) * DT * w.players[owner].incomeMult;
+}
+
+/** Fortress towers shoot at enemy soldiers in range. */
+function towerVolley(w: World, b: Building) {
+  const t = BUILDING_TYPES[b.type];
+  const r = t.arrowRange!;
+  const inRange: Soldier[] = [];
+  for (const o of w.battalions) {
+    if (o.owner === b.owner || isDead(o)) continue;
+    if (Math.hypot(o.x - b.x, o.z - b.z) > r + 12) continue;
+    for (const s of o.soldiers) if (s.alive && Math.hypot(s.x - b.x, s.z - b.z) <= r) inRange.push(s);
+  }
+  if (!inRange.length) return;
+  const n = t.size / 2 - 0.5;
+  for (let k = 0; k < t.arrows!; k++) {
+    const s = inRange[w.rng.int(inRange.length)];
+    // From the four corner towers.
+    const x0 = b.x + (k & 1 ? n : -n), z0 = b.z + (k & 2 ? n : -n);
+    const d = Math.hypot(s.x - x0, s.z - z0);
+    w.projectiles.push({
+      owner: b.owner, from: -1, cls: 'archer', damage: t.arrowDamage!, x0, z0, x1: s.x, z1: s.z,
+      tick0: w.tick, tick1: w.tick + Math.max(1, Math.round((d / ARROW_SPEED) * TICK_RATE)),
+    });
+  }
 }
 
 function damageBuilding(w: World, b: Building, damage: number) {
@@ -375,6 +426,7 @@ function damageBuilding(w: World, b: Building, damage: number) {
   b.hp -= damage;
   if (b.hp <= 0) {
     destroyBuilding(w, b);
+    w.players[b.owner].stats.buildingsLost++;
     for (const o of w.battalions) if (o.siege === b.id) o.siege = null;
   }
 }
@@ -431,6 +483,15 @@ function soldierTarget(w: World, b: Battalion, s: Soldier, slot: Point): Point {
 /** Keep a soldier out of blocked cells, sliding along walls. */
 function collideTerrain(w: World, s: Soldier, ox: number, oz: number) {
   if (!isBlocked(w.map, s.x, s.z)) return;
+  if (isBlocked(w.map, ox, oz)) {
+    // Already inside something (knocked into it, or it went up around him): step out.
+    const out = w.soldierPaths.nearestPassable({ x: s.x, z: s.z }, 12);
+    if (out) {
+      s.x = out.x;
+      s.z = out.z;
+    }
+    return;
+  }
   if (!isBlocked(w.map, s.x, oz)) {
     s.z = oz;
   } else if (!isBlocked(w.map, ox, s.z)) {
@@ -473,7 +534,9 @@ export function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: 
     s.deathTick = w.tick;
     s.route = [];
     b.morale -= (100 / UNIT_TYPES[b.type].soldiers) * 1.3;
+    w.players[b.owner].stats.lost++;
     if (attacker && attacker.owner !== b.owner) {
+      w.players[attacker.owner].stats.killed++;
       const worth = UNIT_TYPES[b.type].cost / UNIT_TYPES[b.type].soldiers;
       w.players[attacker.owner].power += worth * POWER_PER_COST;
       if (UNIT_TYPES[attacker.type].class === 'hero') grantXp(attacker, worth);
@@ -559,8 +622,9 @@ class Grid {
   near(x: number, z: number, r: number, out: Entry[] = []): Entry[] {
     out.length = 0;
     const i0 = Math.floor(x / 2), j0 = Math.floor(z / 2);
-    for (let dj = -1; dj <= 1; dj++) {
-      for (let di = -1; di <= 1; di++) {
+    const span = Math.max(1, Math.ceil(r / 2));
+    for (let dj = -span; dj <= span; dj++) {
+      for (let di = -span; di <= span; di++) {
         const list = this.cells.get(this.key(i0 + di, j0 + dj));
         if (!list) continue;
         for (const e of list) if (e.s.alive && dist(e.s.x, e.s.z, x, z) <= r) out.push(e);
@@ -583,6 +647,13 @@ function planBattalion(w: World, b: Battalion) {
       b.path = [];
       b.endFacing = b.facing;
     }
+    return;
+  }
+
+  // The banner never wanders off from its own soldiers: if it has, regroup.
+  const body = bodyCenter(b);
+  if (dist(b.x, b.z, body.x, body.z) > 8) {
+    b.path = [w.pathfinder.nearestPassable(body, 6) ?? body];
     return;
   }
 
@@ -633,9 +704,10 @@ function planBattalion(w: World, b: Battalion) {
     b.side = -1;
     b.sideTarget = target.id;
   }
-  if (dist(b.x, b.z, target.x, target.z) > ENGAGE_DIST + 8) {
+  const tc = bodyCenter(target);
+  if (dist(b.x, b.z, tc.x, tc.z) > ENGAGE_DIST + 8) {
     if (w.tick - b.repathTick >= REPATH_TICKS || !b.path.length) {
-      b.path = w.pathfinder.find({ x: b.x, z: b.z }, { x: target.x, z: target.z }) ?? [];
+      b.path = w.pathfinder.find({ x: b.x, z: b.z }, tc) ?? [];
       b.repathTick = w.tick;
     }
     return;
@@ -647,6 +719,17 @@ function planBattalion(w: World, b: Battalion) {
   const p = w.pathfinder.nearestPassable(ap, 4) ?? ap;
   if (dist(b.x, b.z, p.x, p.z) > 0.6) {
     b.path = [p];
+  } else if (!b.soldiers.some((s) => s.alive && s.foe >= 0)) {
+    // In position but nobody to fight (the target's men are scattered): go for the nearest of them.
+    let near: Point | null = null, nd = Infinity;
+    for (const o of target.soldiers) {
+      const od = o.alive ? dist(o.x, o.z, b.x, b.z) : Infinity;
+      if (od < nd) {
+        nd = od;
+        near = { x: o.x, z: o.z };
+      }
+    }
+    b.path = near ? [w.pathfinder.nearestPassable(near, 4) ?? near] : [];
   } else {
     b.path = [];
     b.endFacing = face;
@@ -692,7 +775,8 @@ function chooseSide(w: World, b: Battalion, target: Battalion) {
     if (o === b || isDead(o) || o.target !== target.id || o.sideTarget !== target.id || o.side < 0) continue;
     taken[o.side]++;
   }
-  const natural = Math.atan2(b.z - target.z, b.x - target.x);
+  const tc = bodyCenter(target);
+  const natural = Math.atan2(b.z - tc.z, b.x - tc.x);
   let best = 0, bestScore = Infinity;
   for (let k = 0; k < 4; k++) {
     const score = Math.abs(angleDiff(natural, target.facing + SIDES[k])) + taken[k] * 1.6;
@@ -716,7 +800,8 @@ function approachPoint(b: Battalion, target: Battalion): Point {
   // A second attacker on the same side lines up beside the first.
   const lateral = b.sideSlot === 0 ? 0 : (b.sideSlot % 2 ? 1 : -1) * Math.ceil(b.sideSlot / 2) * (formationWidth(b) + 1);
   const cx = Math.cos(dir), cz = Math.sin(dir);
-  return { x: target.x + cx * d - cz * lateral, z: target.z + cz * d + cx * lateral };
+  const tc = bodyCenter(target);
+  return { x: tc.x + cx * d - cz * lateral, z: tc.z + cz * d + cx * lateral };
 }
 
 function stepBanner(w: World, b: Battalion) {
@@ -741,7 +826,13 @@ function stepBanner(w: World, b: Battalion) {
   const routPace = isRouting(b) ? 1.1 : 1;
 
   const ox = b.x, oz = b.z;
-  if (b.path.length) {
+  // While its soldiers are fighting, the banner doesn't move further away from them.
+  let hold = false;
+  if (engaged && b.path.length) {
+    const body = bodyCenter(b), wp = b.path[0];
+    hold = dist(body.x, body.z, b.x, b.z) > 4 && dist(body.x, body.z, wp.x, wp.z) > dist(body.x, body.z, b.x, b.z);
+  }
+  if (b.path.length && !hold) {
     const wp = b.path[0];
     const want = Math.atan2(wp.z - b.z, wp.x - b.x);
     const diff = angleDiff(b.facing, want);
@@ -770,17 +861,14 @@ function stepBanner(w: World, b: Battalion) {
 }
 
 const scratch: Entry[] = [];
-const scratch2: Entry[] = [];
 
-function touchedByEnemy(grid: Grid, b: Battalion, s: Soldier, r: number): boolean {
-  return grid.near(s.x, s.z, r, scratch2).some((e) => e.b.owner !== b.owner);
-}
 
 function stepSoldiers(w: World, b: Battalion, grid: Grid) {
   const u = UNIT_TYPES[b.type];
   const alive = b.soldiers.filter((s) => s.alive);
   const target = battalionById(w, b.target);
-  const engaged = !!target && !isRouting(b) && dist(b.x, b.z, target.x, target.z) < ENGAGE_DIST + formationDepth(target);
+  const tc = target ? bodyCenter(target) : null;
+  const engaged = !!target && !isRouting(b) && dist(b.x, b.z, tc!.x, tc!.z) < ENGAGE_DIST + formationDepth(target);
   const charging = u.class === 'cavalry' && b.chargeTicks >= CHARGE_TICKS && !isRouting(b);
   const interval = Math.max(4, Math.round((u.attackInterval * TICK_RATE) / hasteMultiplier(w, b)));
 
@@ -802,45 +890,53 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
     if (!u.range && !isRouting(b) && !(b.forced && isMoving(b))) {
       let foeB = s.foeB >= 0 ? battalionById(w, s.foeB) : undefined;
       let foe = foeB && s.foe >= 0 ? foeB.soldiers[s.foe] : undefined;
-      // Keep a foe we can strike. A foe still out of reach is dropped if
-      // someone else is touching us, or if it fell or wandered off.
-      let keep = false;
-      if (foe && foeB && foe.alive) {
-        const d = dist(foe.x, foe.z, s.x, s.z);
-        const inReach = d <= u.radius + UNIT_TYPES[foeB.type].radius + u.reach + 0.2;
-        keep = inReach || (d <= (foeB === target ? FOE_SEARCH : u.radius + 2.2) && !touchedByEnemy(grid, b, s, u.radius + 1.6));
-      }
-      if (!keep) {
-        s.foeB = s.foe = -1;
-        foeB = foe = undefined;
-        // 1. Anyone touching us.
-        let bestD = u.radius + 1.6;
-        for (const e of grid.near(s.x, s.z, bestD, scratch)) {
-          if (e.b.owner === b.owner) continue;
+      const canStrike = (e: { b: Battalion; s: Soldier }) =>
+        dist(e.s.x, e.s.z, s.x, s.z) <= u.radius + UNIT_TYPES[e.b.type].radius + u.reach + 0.1;
+      // 1. Anyone we can strike right now (in a crush, that beats chasing).
+      const keepCurrent = !!foe && !!foeB && foe.alive && canStrike({ b: foeB, s: foe });
+      if (!keepCurrent) {
+        let best: { b: Battalion; s: Soldier } | undefined, bestD = Infinity;
+        for (const e of grid.near(s.x, s.z, u.radius + 0.8 + u.reach, scratch)) {
+          if (e.b.owner === b.owner || !canStrike(e)) continue;
           const d = dist(e.s.x, e.s.z, s.x, s.z);
           if (d < bestD) {
             bestD = d;
-            foeB = e.b;
-            foe = e.s;
+            best = e;
           }
         }
-        // 2. The nearest soldier of the battalion we are attacking.
-        if (!foe && engaged && target) {
-          bestD = FOE_SEARCH;
-          for (const o of target.soldiers) {
-            if (!o.alive) continue;
-            const d = dist(o.x, o.z, s.x, s.z);
-            if (d < bestD) {
-              bestD = d;
-              foeB = target;
-              foe = o;
+        if (best) {
+          foeB = best.b;
+          foe = best.s;
+        } else if (!(foe && foeB && foe.alive && dist(foe.x, foe.z, s.x, s.z) <= FOE_SEARCH)) {
+          // 2. Keep chasing the current foe while it's close; otherwise
+          // 3. the nearest soldier of the battalion we're attacking, or
+          // 4. any enemy close by, once the fighting has started.
+          foeB = foe = undefined;
+          if (engaged && target) {
+            let d0 = FOE_SEARCH;
+            for (const o of target.soldiers) {
+              const d = o.alive ? dist(o.x, o.z, s.x, s.z) : Infinity;
+              if (d < d0) {
+                d0 = d;
+                foeB = target;
+                foe = o;
+              }
+            }
+          }
+          if (!foe && (engaged || w.tick - b.lastCombatTick < TICK_RATE * 2)) {
+            let d0 = FOE_SEARCH;
+            for (const e of grid.near(s.x, s.z, FOE_SEARCH, scratch)) {
+              const d = e.b.owner === b.owner ? Infinity : dist(e.s.x, e.s.z, s.x, s.z);
+              if (d < d0) {
+                d0 = d;
+                foeB = e.b;
+                foe = e.s;
+              }
             }
           }
         }
-        if (foe && foeB) {
-          s.foeB = foeB.id;
-          s.foe = foeB.soldiers.indexOf(foe);
-        }
+        s.foeB = foe && foeB ? foeB.id : -1;
+        s.foe = foe && foeB ? foeB.soldiers.indexOf(foe) : -1;
       }
       if (foe && foeB) {
         const reach = u.radius + UNIT_TYPES[foeB.type].radius + u.reach;
@@ -1035,6 +1131,24 @@ function separate(w: World, grid: Grid) {
   }
 }
 
+/**
+ * A player whose fortress has fallen is defeated. When only one player with
+ * a fortress remains, they win. (Worlds without fortresses never end.)
+ */
+function checkVictory(w: World) {
+  if (w.winner !== null) return;
+  const owners = [...new Set(w.buildings.map((b) => b.owner))];
+  const alive: number[] = [];
+  for (const o of owners) {
+    const standing = w.buildings.some((b) => b.owner === o && !isDestroyed(b) && BUILDING_TYPES[b.type].kind === 'fortress');
+    const hadOne = w.buildings.some((b) => b.owner === o && BUILDING_TYPES[b.type].kind === 'fortress');
+    if (!hadOne) continue;
+    if (standing) alive.push(o);
+    else w.players[o].defeated = true;
+  }
+  if (alive.length === 1 && owners.some((o) => w.players[o].defeated)) w.winner = alive[0];
+}
+
 export function step(w: World) {
   const cmds = w.pending;
   w.pending = [];
@@ -1062,6 +1176,7 @@ export function step(w: World) {
   separate(w, new Grid(w));
   // Clear away battalions whose last soldier fell long ago.
   w.battalions = w.battalions.filter((b) => !isDead(b) || w.tick - b.deadTick < CORPSE_TICKS);
+  checkVictory(w);
   w.buildings = w.buildings.filter((b) => !isDestroyed(b) || w.tick - b.destroyedTick < BUILDING_CORPSE_TICKS);
   if (w.effects.length) w.effects = w.effects.filter((e) => w.tick - e.tick < TICK_RATE * 3);
   w.tick++;

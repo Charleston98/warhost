@@ -7,6 +7,7 @@ if [ "$(git rev-parse --abbrev-ref HEAD)" != "main" ]; then
   exit 1
 fi
 npm test
+npm run test:ai
 npm run build
 remote=$(git remote get-url origin)
 stamp=$(git rev-parse --short HEAD)
