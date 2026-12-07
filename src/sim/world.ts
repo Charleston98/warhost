@@ -11,7 +11,7 @@ const TURN_RATE = Math.PI * 1.2; // radians per second
 const CATCH_UP = 1.35; // soldiers run this much faster than the banner to reach their slot
 const MELEE_ACQUIRE = 16; // idle melee battalions engage enemies this close
 const ENGAGE_DIST = 9; // inside this, soldiers leave formation and pick their own foes
-const FOE_SEARCH = 9; // a soldier looks for foes this far from itself
+const FOE_SEARCH = 4; // a soldier only leaves his rank to fight foes this close
 const REPATH_TICKS = 20;
 const CORPSE_TICKS = TICK_RATE * 12; // how long the fallen stay on the field
 const ROUT_TICKS = TICK_RATE * 8;
@@ -30,7 +30,8 @@ export interface Soldier {
   hp: number;
   /** Ticks until the next attack. */
   cooldown: number;
-  /** Index of the soldier this one is fighting in its battalion's target, or -1. */
+  /** The soldier this one is fighting: battalion id and soldier index, or -1. */
+  foeB: number;
   foe: number;
   /** Ticks left stunned after being trampled. */
   stun: number;
@@ -75,6 +76,12 @@ export interface Battalion {
   repathTick: number;
   /** Tick the last soldier fell, or -1. */
   deadTick: number;
+  /** Which side of the target this battalion attacks (0 front, 1 left, 2 rear, 3 right), or -1. */
+  side: number;
+  /** Position among attackers sharing that side. */
+  sideSlot: number;
+  /** The target the side was chosen for. */
+  sideTarget: number;
 }
 
 export interface Projectile {
@@ -183,11 +190,12 @@ export function spawnBattalion(w: World, owner: number, type: UnitTypeId, x: num
     id: w.nextId++, owner, type, x, z, px: x, pz: z, facing, endFacing: facing,
     path: [], trail: [{ x, z }], soldiers: [], target: null, forced: false,
     morale: 100, routTicks: 0, lastCombatTick: -1000, chargeTicks: 0, repathTick: 0, deadTick: -1,
+    side: -1, sideSlot: 0, sideTarget: -1,
   };
   for (let i = 0; i < u.soldiers; i++) {
     const p = slotPos(b, i, u.soldiers);
     b.soldiers.push({
-      x: p.x, z: p.z, px: p.x, pz: p.z, alive: true, hp: u.hp, cooldown: 0, foe: -1,
+      x: p.x, z: p.z, px: p.x, pz: p.z, alive: true, hp: u.hp, cooldown: 0, foeB: -1, foe: -1,
       stun: 0, trampleCd: 0, attackTick: -100, deathTick: -1, route: [], stuck: 0,
     });
   }
@@ -232,7 +240,7 @@ function applyMove(w: World, cmd: Extract<Command, { type: 'move' }>) {
     b.trail = [{ x: b.x, z: b.z }];
     b.target = null;
     b.forced = true;
-    for (const s of b.soldiers) s.foe = -1;
+    for (const s of b.soldiers) s.foeB = s.foe = -1;
   }
 }
 
@@ -368,7 +376,7 @@ function rout(w: World, b: Battalion) {
   const dest = { x: b.x + dx * 30, z: b.z + dz * 30 };
   b.path = w.pathfinder.find({ x: b.x, z: b.z }, dest) ?? [];
   b.trail = [{ x: b.x, z: b.z }];
-  for (const s of b.soldiers) s.foe = -1;
+  for (const s of b.soldiers) s.foeB = s.foe = -1;
 }
 
 function nearestEnemy(w: World, b: Battalion, maxDist: number, fromX = b.x, fromZ = b.z): Battalion | undefined {
@@ -482,20 +490,68 @@ function planBattalion(w: World, b: Battalion) {
     }
     return;
   }
-  const contact = (formationDepth(b) + formationDepth(target)) / 2;
-  if (dist(b.x, b.z, target.x, target.z) > ENGAGE_DIST + 4) {
+  if (b.sideTarget !== target.id) {
+    b.side = -1;
+    b.sideTarget = target.id;
+  }
+  if (dist(b.x, b.z, target.x, target.z) > ENGAGE_DIST + 8) {
     if (w.tick - b.repathTick >= REPATH_TICKS || !b.path.length) {
       b.path = w.pathfinder.find({ x: b.x, z: b.z }, { x: target.x, z: target.z }) ?? [];
       b.repathTick = w.tick;
     }
-  } else if (dist(b.x, b.z, target.x, target.z) > contact * 0.6) {
-    // Close in directly.
-    const p = w.pathfinder.nearestPassable({ x: target.x, z: target.z }, 4) ?? { x: target.x, z: target.z };
+    return;
+  }
+  // Close in on our own side of the target, so several attackers surround it
+  // instead of piling onto its banner.
+  if (b.side < 0) chooseSide(w, b, target);
+  const ap = approachPoint(b, target);
+  const p = w.pathfinder.nearestPassable(ap, 4) ?? ap;
+  if (dist(b.x, b.z, p.x, p.z) > 0.6) {
     b.path = [p];
   } else {
     b.path = [];
     b.endFacing = face;
   }
+}
+
+/** Side directions relative to the target's facing: front, left, rear, right. */
+const SIDES = [0, -Math.PI / 2, Math.PI, Math.PI / 2];
+
+/**
+ * Pick the side of the target to attack: the one nearest our approach,
+ * avoiding sides other attackers have already taken.
+ */
+function chooseSide(w: World, b: Battalion, target: Battalion) {
+  const taken = [0, 0, 0, 0];
+  for (const o of w.battalions) {
+    if (o === b || isDead(o) || o.target !== target.id || o.sideTarget !== target.id || o.side < 0) continue;
+    taken[o.side]++;
+  }
+  const natural = Math.atan2(b.z - target.z, b.x - target.x);
+  let best = 0, bestScore = Infinity;
+  for (let k = 0; k < 4; k++) {
+    const score = Math.abs(angleDiff(natural, target.facing + SIDES[k])) + taken[k] * 1.6;
+    if (score < bestScore) {
+      bestScore = score;
+      best = k;
+    }
+  }
+  b.side = best;
+  b.sideSlot = taken[best];
+}
+
+/** Where the banner should stand to fight on its chosen side of the target. */
+function approachPoint(b: Battalion, target: Battalion): Point {
+  const dir = target.facing + SIDES[b.side];
+  const flank = b.side === 1 || b.side === 3;
+  const extent = (flank ? formationWidth(target) : formationDepth(target)) / 2;
+  // Cavalry rides through the target and comes out the far side; foot
+  // soldiers stop at its edge.
+  const d = UNIT_TYPES[b.type].class === 'cavalry' ? -(extent + 1) : extent + formationDepth(b) / 2 + 0.4;
+  // A second attacker on the same side lines up beside the first.
+  const lateral = b.sideSlot === 0 ? 0 : (b.sideSlot % 2 ? 1 : -1) * Math.ceil(b.sideSlot / 2) * (formationWidth(b) + 1);
+  const cx = Math.cos(dir), cz = Math.sin(dir);
+  return { x: target.x + cx * d - cz * lateral, z: target.z + cz * d + cx * lateral };
 }
 
 function stepBanner(w: World, b: Battalion) {
@@ -508,7 +564,7 @@ function stepBanner(w: World, b: Battalion) {
   // unless it is fighting (soldiers have left their slots) or fleeing.
   const alive = b.soldiers.filter((s) => s.alive);
   let lag = 0;
-  const engaged = b.target !== null && alive.some((s) => s.foe >= 0);
+  const engaged = alive.some((s) => s.foe >= 0);
   if (!engaged && !isRouting(b)) {
     alive.forEach((s, i) => {
       const p = openSlot(w, b, slotPos(b, i, alive.length));
@@ -549,6 +605,11 @@ function stepBanner(w: World, b: Battalion) {
 }
 
 const scratch: Entry[] = [];
+const scratch2: Entry[] = [];
+
+function touchedByEnemy(grid: Grid, b: Battalion, s: Soldier, r: number): boolean {
+  return grid.near(s.x, s.z, r, scratch2).some((e) => e.b.owner !== b.owner);
+}
 
 function stepSoldiers(w: World, b: Battalion, grid: Grid) {
   const u = UNIT_TYPES[b.type];
@@ -571,29 +632,58 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
     let goal: Point | null = null;
     let speed = u.speed * CATCH_UP;
 
-    // Melee: pick a foe from the target battalion and fight it.
-    if (engaged && target && !u.range) {
-      let foe = s.foe >= 0 ? target.soldiers[s.foe] : undefined;
-      if (!foe || !foe.alive || dist(foe.x, foe.z, s.x, s.z) > FOE_SEARCH) {
-        s.foe = -1;
-        let bestD = FOE_SEARCH;
-        target.soldiers.forEach((o, k) => {
-          if (!o.alive) return;
-          const d = dist(o.x, o.z, s.x, s.z);
+    // Melee: fight whoever is close enough to strike, otherwise close in on
+    // the target battalion. Marching and fleeing battalions don't stop to fight.
+    if (!u.range && !isRouting(b) && !(b.forced && isMoving(b))) {
+      let foeB = s.foeB >= 0 ? battalionById(w, s.foeB) : undefined;
+      let foe = foeB && s.foe >= 0 ? foeB.soldiers[s.foe] : undefined;
+      // Keep a foe we can strike. A foe still out of reach is dropped if
+      // someone else is touching us, or if it fell or wandered off.
+      let keep = false;
+      if (foe && foeB && foe.alive) {
+        const d = dist(foe.x, foe.z, s.x, s.z);
+        const inReach = d <= u.radius + UNIT_TYPES[foeB.type].radius + u.reach + 0.2;
+        keep = inReach || (d <= (foeB === target ? FOE_SEARCH : u.radius + 2.2) && !touchedByEnemy(grid, b, s, u.radius + 1.6));
+      }
+      if (!keep) {
+        s.foeB = s.foe = -1;
+        foeB = foe = undefined;
+        // 1. Anyone touching us.
+        let bestD = u.radius + 1.6;
+        for (const e of grid.near(s.x, s.z, bestD, scratch)) {
+          if (e.b.owner === b.owner) continue;
+          const d = dist(e.s.x, e.s.z, s.x, s.z);
           if (d < bestD) {
             bestD = d;
-            s.foe = k;
+            foeB = e.b;
+            foe = e.s;
           }
-        });
-        foe = s.foe >= 0 ? target.soldiers[s.foe] : undefined;
+        }
+        // 2. The nearest soldier of the battalion we are attacking.
+        if (!foe && engaged && target) {
+          bestD = FOE_SEARCH;
+          for (const o of target.soldiers) {
+            if (!o.alive) continue;
+            const d = dist(o.x, o.z, s.x, s.z);
+            if (d < bestD) {
+              bestD = d;
+              foeB = target;
+              foe = o;
+            }
+          }
+        }
+        if (foe && foeB) {
+          s.foeB = foeB.id;
+          s.foe = foeB.soldiers.indexOf(foe);
+        }
       }
-      if (foe) {
-        const reach = u.radius + UNIT_TYPES[target.type].radius + u.reach;
+      if (foe && foeB) {
+        const reach = u.radius + UNIT_TYPES[foeB.type].radius + u.reach;
         const d = dist(foe.x, foe.z, s.x, s.z);
         if (d <= reach) {
           if (s.cooldown === 0) {
-            const mult = COUNTERS[u.class][UNIT_TYPES[target.type].class];
-            hurt(w, target, foe, u.damage * mult, s.x, s.z);
+            const mult = COUNTERS[u.class][UNIT_TYPES[foeB.type].class];
+            hurt(w, foeB, foe, u.damage * mult, s.x, s.z);
             s.cooldown = interval;
             s.attackTick = w.tick;
           }
@@ -641,7 +731,7 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
     }
 
     // Otherwise hold formation.
-    if (!goal && !(engaged && s.foe >= 0)) {
+    if (!goal && s.foe < 0) {
       const slot = slotPos(b, i, alive.length);
       if (s.route.length) {
         // Following a private route after getting stuck; drop it once the slot is in sight.

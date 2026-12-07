@@ -127,7 +127,7 @@ export class ArmyView {
           yaws[i] += d * 0.2;
           // Face the nearest foe while fighting.
           if (fighting && s.foe >= 0) {
-            const t = w.battalions.find((o) => o.id === b.target)?.soldiers[s.foe];
+            const t = w.battalions.find((o) => o.id === s.foeB)?.soldiers[s.foe];
             if (t?.alive) yaws[i] = Math.atan2(t.z - s.z, t.x - s.x);
           }
           const gait = u.class === 'cavalry' ? 14 : 9;

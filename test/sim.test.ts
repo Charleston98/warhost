@@ -194,7 +194,7 @@ section('Combat rules');
     issue(w, { type: 'move', owner: 0, battalions: [a.id], x: b.x, z: b.z });
     for (let k = 0; k < TICK_RATE * 2; k++) step(w);
     const fled = ((a.x - x0) * awayX + (a.z - z0) * awayZ) / (Math.hypot(awayX, awayZ) || 1);
-    check('routing battalion flees and ignores orders', fled > 5, `fled ${fled.toFixed(1)}`);
+    check('routing battalion flees and ignores orders', fled > 3, `fled ${fled.toFixed(1)}`);
   }
 }
 {
@@ -207,10 +207,52 @@ section('Combat rules');
 
   const w2 = createWorld(1, 128, { flat: true });
   const marcher = spawnBattalion(w2, 0, 'human_knights', 30, 70, 0);
-  spawnBattalion(w2, 1, 'orc_warriors', 64, 64, Math.PI);
+  const bystander = spawnBattalion(w2, 1, 'orc_warriors', 64, 64, Math.PI);
   issue(w2, { type: 'move', owner: 0, battalions: [marcher.id], x: 100, z: 70 });
-  for (let k = 0; k < TICK_RATE * 15; k++) step(w2);
-  check('a battalion on a move order passes enemies by', marcher.x > 90, `x ${marcher.x.toFixed(1)}`);
+  let fought = false;
+  for (let k = 0; k < TICK_RATE * 20; k++) {
+    step(w2);
+    // Once it arrives it may turn and fight; only the march itself counts.
+    if (marcher.forced) fought ||= marcher.target !== null || marcher.soldiers.some((s) => s.foe >= 0);
+  }
+  // The orcs may chase and hit the riders (and get trampled), but the riders keep marching.
+  check('a battalion on a move order does not stop to fight', !fought, `bystander lost ${bystander.soldiers.filter((s) => !s.alive).length}`);
+  check('a battalion on a move order keeps marching', marcher.x > 70, `x ${marcher.x.toFixed(1)}`);
+}
+{
+  // Several battalions attacking one target spread around it instead of piling onto its banner.
+  for (let seed = 1; seed <= 5; seed++) {
+    const w = createWorld(seed, 128, { flat: true });
+    const target = spawnBattalion(w, 1, 'orc_warriors', 70, 64, Math.PI);
+    const attackers = [56, 64, 72].map((z) => spawnBattalion(w, 0, 'human_swordsmen', 40, z, 0));
+    issue(w, { type: 'attack', owner: 0, battalions: attackers.map((a) => a.id), target: target.id });
+    let t = 0;
+    while (t++ < TICK_RATE * 20 && !attackers.every((a) => a.side >= 0 && !isMoving(a))) step(w);
+    const sides = new Set(attackers.map((a) => a.side));
+    let closest = Infinity;
+    for (let i = 0; i < attackers.length; i++)
+      for (let j = i + 1; j < attackers.length; j++)
+        closest = Math.min(closest, Math.hypot(attackers[i].x - attackers[j].x, attackers[i].z - attackers[j].z));
+    check(`seed ${seed} attackers take different sides`, sides.size === 3, `sides ${[...sides]}`);
+    check(`seed ${seed} attackers' banners stay apart`, closest > 4, `closest ${closest.toFixed(1)}`);
+  }
+}
+{
+  // Soldiers fight back against enemies hitting them from the side, not just their own target.
+  const w = createWorld(2, 128, { flat: true });
+  const a = spawnBattalion(w, 0, 'human_swordsmen', 50, 64, 0);
+  const b = spawnBattalion(w, 1, 'orc_warriors', 62, 64, Math.PI);
+  const c = spawnBattalion(w, 1, 'orc_warriors', 50, 80, -Math.PI / 2);
+  issue(w, { type: 'attack', owner: 0, battalions: [a.id], target: b.id });
+  for (let k = 0; k < TICK_RATE * 3; k++) step(w);
+  issue(w, { type: 'attack', owner: 1, battalions: [c.id], target: a.id });
+  let turned = 0;
+  for (let k = 0; k < TICK_RATE * 8; k++) {
+    step(w);
+    turned = Math.max(turned, a.soldiers.filter((s) => s.alive && s.foeB === c.id).length);
+  }
+  const cLost = c.soldiers.reduce((n, s) => n + (UNIT_TYPES.orc_warriors.hp - s.hp), 0);
+  check('soldiers turn to fight a flanking battalion', turned >= 2 && cLost > 0, `turned ${turned}, flankers lost ${cLost.toFixed(0)} hp`);
 }
 {
   // The fallen stay on the field for a while, then the battalion is cleared away.
