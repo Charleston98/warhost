@@ -1,6 +1,16 @@
 import * as THREE from 'three';
 import { heightAt } from '../sim/map';
+import { BUILDING_TYPES, insideFootprint, isDestroyed, placementProblem, type Building, type BuildingTypeId, type PlacementProblem } from '../sim/buildings';
 import { isDead, issue, type Battalion, type World } from '../sim/world';
+
+const PROBLEM_TEXT: Record<Exclude<PlacementProblem, null>, string> = {
+  blocked: "Can't build there",
+  occupied: 'Something is in the way',
+  'too-far': 'Too far from your buildings',
+  'too-steep': 'The ground is too steep',
+  cost: 'Not enough resources',
+  'not-allowed': "You can't build that",
+};
 
 const DRAG_PX = 6;
 const FACING_DRAG = 1.5; // world units of right-drag before it sets facing
@@ -10,16 +20,25 @@ const FACING_DRAG = 1.5; // world units of right-drag before it sets facing
  * - Left click / drag: select battalions (Shift adds).
  * - Right click: move, or attack the enemy battalion under the cursor.
  * - Right drag: move and face the drag direction.
+ * - Click a building to select it; right click with it selected sets its rally point.
+ * - While placing a building: left click places it (Shift places another), right click cancels.
  */
 export class Input {
   readonly selected = new Set<number>();
   /** Battalion under the mouse cursor, if any. */
   hovered: number | null = null;
+  /** Selected building (yours or an enemy's), if any. Exclusive with battalions. */
+  selectedBuilding: number | null = null;
+  hoveredBuilding: number | null = null;
+  /** Building type being placed, if any. */
+  placing: BuildingTypeId | null = null;
+  onGhost: (type: BuildingTypeId | null, x: number, z: number, ok: boolean) => void = () => {};
+  onNotice: (text: string) => void = () => {};
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private boxEl: HTMLDivElement;
   private leftDown: { x: number; y: number } | null = null;
-  private rightDown: { x: number; z: number; enemy: Battalion | null } | null = null;
+  private rightDown: { x: number; z: number; enemy: Battalion | null; enemyBuilding: Building | null } | null = null;
   private arrow: THREE.ArrowHelper;
   private markers: { mesh: THREE.Mesh; born: number }[] = [];
   onChange = () => {};
@@ -48,7 +67,13 @@ export class Input {
         e.preventDefault();
         this.selectAll();
       }
-      if (e.key === 'Escape') this.setSelection([]);
+      if (e.key === 'Escape') {
+        if (this.placing) this.startPlacing(null);
+        else {
+          this.selectedBuilding = null;
+          this.setSelection([]);
+        }
+      }
       if (e.key.toLowerCase() === 'h' && this.selected.size) {
         issue(this.world, { type: 'stop', owner: this.player, battalions: [...this.selected] });
       }
@@ -85,6 +110,11 @@ export class Input {
   /** Drop selected battalions that no longer exist or have been wiped out. */
   prune() {
     let changed = false;
+    const sb = this.world.buildings.find((b) => b.id === this.selectedBuilding);
+    if (this.selectedBuilding !== null && (!sb || isDestroyed(sb))) {
+      this.selectedBuilding = null;
+      changed = true;
+    }
     for (const id of this.selected) {
       const b = this.world.battalions.find((x) => x.id === id);
       if (!b || isDead(b)) {
@@ -95,7 +125,27 @@ export class Input {
     if (changed) this.onChange();
   }
 
+  /** Building under a screen position. */
+  pickBuilding(cx: number, cy: number): Building | null {
+    const g = this.groundAt(cx, cy);
+    if (!g) return null;
+    return this.world.buildings.find((b) => !isDestroyed(b) && insideFootprint(b, g.x, g.z, 0.3)) ?? null;
+  }
+
+  selectBuilding(id: number | null) {
+    this.selected.clear();
+    this.selectedBuilding = id;
+    this.onChange();
+  }
+
+  /** Start (or with null, stop) placing a building. */
+  startPlacing(type: BuildingTypeId | null) {
+    this.placing = type;
+    if (!type) this.onGhost(null, 0, 0, false);
+  }
+
   setSelection(ids: number[], add = false) {
+    if (ids.length || !add) this.selectedBuilding = null;
     if (!add) this.selected.clear();
     for (const id of ids) this.selected.add(id);
     this.onChange();
@@ -113,20 +163,56 @@ export class Input {
   }
 
   private down(e: MouseEvent) {
+    if (this.placing) {
+      if (e.button === 2) this.startPlacing(null);
+      if (e.button === 0) this.place(e.clientX, e.clientY, e.shiftKey);
+      return;
+    }
     if (e.button === 0) this.leftDown = { x: e.clientX, y: e.clientY };
     if (e.button === 2) {
       const g = this.groundAt(e.clientX, e.clientY);
+      if (!g) return;
+      // A selected building of ours: set its rally point.
+      const own = this.world.buildings.find((b) => b.id === this.selectedBuilding && b.owner === this.player);
+      if (own && !this.selected.size) {
+        if (BUILDING_TYPES[own.type].trains.length) {
+          issue(this.world, { type: 'rally', owner: this.player, building: own.id, x: g.x, z: g.z });
+          this.marker(g.x, g.z);
+        }
+        return;
+      }
       const enemy = this.pickBattalion(e.clientX, e.clientY, (b) => b.owner !== this.player);
-      if (g && this.selected.size) this.rightDown = { ...g, enemy };
+      const bld = this.pickBuilding(e.clientX, e.clientY);
+      const enemyBuilding = bld && bld.owner !== this.player ? bld : null;
+      if (this.selected.size) this.rightDown = { ...g, enemy, enemyBuilding };
     }
+  }
+
+  private place(cx: number, cy: number, keep: boolean) {
+    const g = this.groundAt(cx, cy);
+    if (!g || !this.placing) return;
+    const problem = placementProblem(this.world, this.player, this.placing, g.x, g.z);
+    if (problem) {
+      this.onNotice(PROBLEM_TEXT[problem]);
+      return;
+    }
+    issue(this.world, { type: 'build', owner: this.player, building: this.placing, x: g.x, z: g.z });
+    if (!keep) this.startPlacing(null);
   }
 
   private move(e: MouseEvent) {
     // Crosshair over enemies when there is something to send at them.
     if (e.target === this.dom) {
       const under = this.pickBattalion(e.clientX, e.clientY, () => true);
+      const bld = under ? null : this.pickBuilding(e.clientX, e.clientY);
       this.hovered = under?.id ?? null;
-      this.dom.style.cursor = under && under.owner !== this.player && this.selected.size ? 'crosshair' : 'default';
+      this.hoveredBuilding = bld?.id ?? null;
+      const hostile = (under && under.owner !== this.player) || (bld && bld.owner !== this.player);
+      this.dom.style.cursor = hostile && this.selected.size ? 'crosshair' : 'default';
+      if (this.placing) {
+        const g = this.groundAt(e.clientX, e.clientY);
+        if (g) this.onGhost(this.placing, g.x, g.z, placementProblem(this.world, this.player, this.placing, g.x, g.z) === null);
+      }
     }
     if (this.leftDown) {
       const x0 = Math.min(this.leftDown.x, e.clientX), y0 = Math.min(this.leftDown.y, e.clientY);
@@ -170,6 +256,11 @@ export class Input {
         this.marker(start.enemy.x, start.enemy.z, '#ff6a4d');
         return;
       }
+      if (start.enemyBuilding && !dragged) {
+        issue(this.world, { type: 'attack', owner: this.player, battalions: [...this.selected], target: start.enemyBuilding.id });
+        this.marker(start.x, start.z, '#ff6a4d');
+        return;
+      }
       const facing = dragged ? Math.atan2(g!.z - start.z, g!.x - start.x) : undefined;
       this.order(start.x, start.z, facing);
     }
@@ -200,7 +291,9 @@ export class Input {
   private clickSelect(cx: number, cy: number, add: boolean) {
     const b = this.pickBattalion(cx, cy, (x) => x.owner === this.player);
     if (!b) {
-      if (!add) this.setSelection([]);
+      const bld = this.pickBuilding(cx, cy);
+      if (bld) this.selectBuilding(bld.id);
+      else if (!add) this.setSelection([]);
       return;
     }
     if (add && this.selected.has(b.id)) {

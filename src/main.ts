@@ -4,9 +4,13 @@ import { RtsCamera } from './render/camera';
 import { Input } from './render/input';
 import { buildProps } from './render/props';
 import { buildTerrain } from './render/terrain';
+import { BuildingView } from './render/buildings';
 import { runBattleAi } from './sim/ai';
-import { UNIT_TYPES, type UnitTypeId } from './sim/units';
-import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, spawnBattalion, step, type Battalion } from './sim/world';
+import { BUILDING_TYPES } from './sim/buildings';
+import { fortressOf, setupSkirmish } from './sim/scenario';
+import { CommandPanel } from './ui/panel';
+import { UNIT_TYPES } from './sim/units';
+import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, step, type Battalion } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7);
@@ -15,32 +19,8 @@ const PLAYER = 0;
 
 // --- Simulation -------------------------------------------------------------
 const world = createWorld(seed);
-const [west, east] = world.map.spawns;
-// Each side: a front line of pikes and swords, archers behind, cavalry on the wings.
-const ARMIES: Record<number, { pike: UnitTypeId; sword: UnitTypeId; archer: UnitTypeId; cav: UnitTypeId }> = {
-  0: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights' },
-  1: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs' },
-};
-function deploy(owner: number, at: { x: number; z: number }, facing: number, reps: number) {
-  const a = ARMIES[owner];
-  const fwdX = Math.cos(facing), fwdZ = Math.sin(facing);
-  const latX = -fwdZ, latZ = fwdX;
-  const place = (type: UnitTypeId, fwd: number, lat: number) =>
-    spawnBattalion(world, owner, type, at.x + fwdX * fwd + latX * lat, at.z + fwdZ * fwd + latZ * lat, facing);
-  for (let r = 0; r < reps; r++) {
-    const back = -r * 16;
-    place(a.pike, back, -4);
-    place(a.sword, back, 4);
-    place(a.sword, back, -12);
-    place(a.pike, back, 12);
-    place(a.archer, back - 8, -5);
-    place(a.archer, back - 8, 5);
-    place(a.cav, back - 4, -21);
-    place(a.cav, back - 4, 21);
-  }
-}
-deploy(0, west, 0, stress ? 4 : 1);
-deploy(1, east, Math.PI, stress ? 4 : 1);
+const [west] = world.map.spawns;
+setupSkirmish(world, { reps: stress ? 4 : 1 });
 let orcsAttack = params.has('attack');
 
 // --- Scene ------------------------------------------------------------------
@@ -67,10 +47,11 @@ scene.add(sun, sun.target);
 const terrain = buildTerrain(world.map);
 scene.add(terrain, buildProps(world.map));
 const army = new ArmyView();
-scene.add(army.group);
+const buildingView = new BuildingView();
+scene.add(army.group, buildingView.group);
 
 const rts = new RtsCamera(world.map, canvas);
-rts.lookAt(west.x + 12, west.z);
+rts.lookAt(west.x + 6, west.z);
 
 const input = new Input(world, PLAYER, rts.camera, terrain, scene, canvas);
 const selectionEl = document.getElementById('selection')!;
@@ -82,6 +63,11 @@ function status(b: Battalion): string {
 }
 function updateSelection() {
   const mine = world.battalions.filter((b) => input.selected.has(b.id) && !isDead(b));
+  const bld = world.buildings.find((b) => b.id === input.selectedBuilding);
+  if (bld) {
+    selectionEl.textContent = BUILDING_TYPES[bld.type].name + (bld.owner === PLAYER ? '' : ' (enemy)');
+    return;
+  }
   if (!mine.length) {
     selectionEl.textContent = 'No battalions selected';
     return;
@@ -96,6 +82,9 @@ function updateSelection() {
   selectionEl.textContent = [...byType].map(([n, c]) => `${c} × ${n}`).join(', ');
 }
 input.onChange = updateSelection;
+const panel = new CommandPanel(world, PLAYER, input);
+input.onGhost = (type, x, z, ok) => buildingView.showGhost(world, type, x, z, ok);
+input.onNotice = (text) => panel.say(text);
 const aiBtn = document.getElementById('ai') as HTMLButtonElement;
 const syncAiBtn = () => (aiBtn.textContent = orcsAttack ? 'Orcs: attacking' : 'Orcs: holding');
 aiBtn.addEventListener('click', () => {
@@ -109,6 +98,14 @@ addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     const sel = world.battalions.filter((b) => input.selected.has(b.id));
     if (sel.length) rts.lookAt(sel.reduce((s, b) => s + b.x, 0) / sel.length, sel.reduce((s, b) => s + b.z, 0) / sel.length);
+    else {
+      // Nothing selected: jump home and select the fortress.
+      const f = fortressOf(world, PLAYER);
+      if (f) {
+        rts.lookAt(f.x + 6, f.z);
+        input.selectBuilding(f.id);
+      }
+    }
   }
 });
 input.selectAll();
@@ -122,7 +119,6 @@ resize();
 
 document.getElementById('build')!.textContent = `build ${__BUILD__}`;
 const statsEl = document.getElementById('stats')!;
-const soldierCount = world.battalions.reduce((n, b) => n + b.soldiers.length, 0);
 
 // --- Loop: fixed-step simulation, interpolated rendering -------------------
 let last = performance.now();
@@ -143,6 +139,8 @@ function frame(now: number) {
   rts.update(dt);
   input.update();
   army.update(world, acc / DT, input.selected, now / 1000, rts.camera, input.hovered);
+  buildingView.update(world, acc / DT, input.selectedBuilding, input.hoveredBuilding, rts.camera);
+  panel.update();
   renderer.render(scene, rts.camera);
 
   frames++;
@@ -151,7 +149,7 @@ function frame(now: number) {
     frames = 0;
     fpsTime = now;
     const alive = world.battalions.reduce((n, b) => n + aliveCount(b), 0);
-    statsEl.textContent = `${fps.toFixed(0)} fps · ${alive}/${soldierCount} soldiers · sim ${simMs.toFixed(2)} ms · tick ${world.tick}`;
+    statsEl.textContent = `${fps.toFixed(0)} fps · ${alive} soldiers · sim ${simMs.toFixed(2)} ms · tick ${world.tick}`;
     updateSelection();
   }
   requestAnimationFrame(frame);
@@ -161,7 +159,7 @@ requestAnimationFrame(frame);
 // Debug handle for play-testing from the console.
 Object.assign(window, {
   warhost: {
-    world, input, rts, issue, renderer, scene,
+    world, input, rts, issue, renderer, scene, panel,
     advance: (ticks: number) => {
       for (let k = 0; k < ticks; k++) {
         if (orcsAttack) runBattleAi(world, 1);

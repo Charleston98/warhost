@@ -29,6 +29,10 @@ export interface UnitType {
   rangedInterval?: number;
   /** Cavalry only: damage dealt when charging into a soldier. */
   trample?: number;
+  /** Resources to train a battalion. */
+  cost: number;
+  /** Seconds to train a battalion. */
+  trainTime: number;
 }
 
 export type UnitTypeId = keyof typeof data;
@@ -45,3 +49,6 @@ export const COUNTERS: Record<UnitClass, Record<UnitClass, number>> = {
   archer: { infantry: 1.9, pike: 1.9, archer: 1, cavalry: 0.4 },
   cavalry: { infantry: 1.2, pike: 0.4, archer: 2.5, cavalry: 1 },
 };
+
+/** Damage multiplier against buildings. Foot soldiers tear buildings down; arrows barely scratch them. */
+export const VS_BUILDING: Record<UnitClass, number> = { infantry: 1, pike: 0.6, archer: 0.1, cavalry: 0.5 };

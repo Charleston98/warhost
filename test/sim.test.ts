@@ -7,6 +7,9 @@ import { isBlocked } from '../src/sim/map';
 import { UNIT_TYPES, type UnitTypeId } from '../src/sim/units';
 import { aliveCount, battalionById, CORPSE_TIME, createWorld, flankMultiplier, isDead, isRouting, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
 import { duel } from './battle';
+import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
+import { fortressOf, fortressSpot, setupSkirmish } from '../src/sim/scenario';
+import { addBuilding, buildingById, STARTING_RESOURCES } from '../src/sim/world';
 
 let failures = 0;
 let checks = 0;
@@ -275,6 +278,152 @@ section('Combat rules');
 }
 
 // ---------------------------------------------------------------------------
+section('Bases: every map has room for both fortresses');
+for (let seed = 1; seed <= 50; seed++) {
+  const w = createWorld(seed);
+  for (const owner of [0, 1]) {
+    const f = fortressSpot(w, owner);
+    const type: BuildingTypeId = owner ? 'orc_fortress' : 'human_fortress';
+    check(`seed ${seed} fortress ${owner} fits`, placementProblem(w, owner, type, f.x, f.z, true) === null, String(placementProblem(w, owner, type, f.x, f.z, true)));
+  }
+  setupSkirmish(w);
+  const stranded = w.battalions.reduce((n, b) => n + b.soldiers.filter((s) => isBlocked(w.map, s.x, s.z)).length, 0);
+  check(`seed ${seed} starting armies stand on open ground`, stranded === 0, `${stranded} soldiers in trees or walls`);
+  const f0 = fortressOf(w, 0)!, f1 = fortressOf(w, 1)!;
+  const door = w.pathfinder.nearestPassable({ x: f0.x + 8, z: f0.z }, 6);
+  const door1 = w.pathfinder.nearestPassable({ x: f1.x - 8, z: f1.z }, 6);
+  const path = door && door1 ? w.pathfinder.find(door, door1) : null;
+  check(`seed ${seed} fortresses connected`, !!path && Math.hypot(path[path.length - 1].x - door1!.x, path[path.length - 1].z - door1!.z) < 1.5);
+}
+
+section('Building: placement rules');
+{
+  const w = createWorld(4);
+  setupSkirmish(w, { orcBase: false });
+  const f = fortressOf(w, 0)!;
+  const spot = { x: f.x + 2, z: f.z + 13 };
+  check('a farm fits next to the fortress', placementProblem(w, 0, 'human_farm', spot.x, spot.z) === null, String(placementProblem(w, 0, 'human_farm', spot.x, spot.z)));
+  check('not on top of the fortress', placementProblem(w, 0, 'human_farm', f.x, f.z) === 'occupied');
+  check('not far from your buildings', placementProblem(w, 0, 'human_farm', 64, 30) === 'too-far');
+  check("not the other faction's buildings", placementProblem(w, 0, 'orc_pit', spot.x, spot.z) === 'not-allowed');
+  const squatters = spawnBattalion(w, 0, 'human_archers', f.x + 3, f.z - 13);
+  check('not on soldiers', placementProblem(w, 0, 'human_farm', squatters.x, squatters.z) === 'occupied', String(placementProblem(w, 0, 'human_farm', squatters.x, squatters.z)));
+  w.battalions = w.battalions.filter((b) => b !== squatters);
+  const tree = w.map.obstacles.find((o) => Math.hypot(o.x - f.x, o.z - f.z) < 28);
+  if (tree) check('not on trees', placementProblem(w, 0, 'human_farm', tree.x, tree.z) === 'blocked');
+  w.players[0].resources = 100;
+  check('not without the resources', placementProblem(w, 0, 'human_farm', spot.x, spot.z) === 'cost');
+  w.players[0].resources = 1000;
+  issue(w, { type: 'build', owner: 0, building: 'human_farm', x: spot.x, z: spot.z });
+  issue(w, { type: 'build', owner: 0, building: 'human_farm', x: spot.x, z: spot.z }); // same spot twice
+  step(w);
+  const farms = w.buildings.filter((b) => b.type === 'human_farm');
+  check('building costs resources and only one fits a spot', farms.length === 1 && Math.round(w.players[0].resources) <= 800 && w.players[0].resources > 790);
+  check('a new building starts as a construction site', !isComplete(farms[0]) && farms[0].hp < BUILDING_TYPES.human_farm.hp);
+  for (let k = 0; k < TICK_RATE * BUILDING_TYPES.human_farm.buildTime; k++) step(w);
+  check('construction completes on time at full health', isComplete(farms[0]) && Math.abs(farms[0].hp - BUILDING_TYPES.human_farm.hp) < 1);
+  check('buildings block the ground', !w.pathfinder.passable(farms[0].x, farms[0].z));
+  issue(w, { type: 'build', owner: 1, building: 'orc_pit', x: spot.x + 20, z: spot.z });
+  step(w);
+  check("can't build beside the enemy's fortress", !w.buildings.some((b) => b.type === 'orc_pit'));
+}
+
+section('Economy: income and how land is shared');
+{
+  const w = createWorld(1, 128, { flat: true });
+  addBuilding(w, 0, 'human_fortress', 20, 64);
+  const start = w.players[0].resources;
+  for (let k = 0; k < TICK_RATE * 10; k++) step(w);
+  check('a fortress earns a trickle', Math.abs(w.players[0].resources - start - BUILDING_TYPES.human_fortress.income * 10) < 0.5);
+
+  const lone = addBuilding(w, 0, 'human_farm', 50, 40);
+  const a = addBuilding(w, 0, 'human_farm', 50, 80);
+  const b = addBuilding(w, 0, 'human_farm', 56, 80);
+  const max = BUILDING_TYPES.human_farm.income;
+  check('a farm in open land earns close to the most', lone.income > max * 0.95, lone.income.toFixed(2));
+  check('crowded farms earn less', a.income < lone.income * 0.8 && b.income < lone.income * 0.8, `${a.income.toFixed(2)} ${b.income.toFixed(2)}`);
+  check('two crowded farms still earn more than one', a.income + b.income > lone.income);
+  const before = w.players[0].resources, rate = incomeOf(w, 0);
+  for (let k = 0; k < TICK_RATE * 5; k++) step(w);
+  check('resources grow at the income rate', Math.abs(w.players[0].resources - before - rate * 5) < 0.5);
+}
+
+section('Training: queues, costs, cancelling and rally points');
+{
+  const w = createWorld(1, 128, { flat: true });
+  addBuilding(w, 0, 'human_fortress', 20, 64);
+  const rax = addBuilding(w, 0, 'human_barracks', 34, 50);
+  const site = addBuilding(w, 0, 'human_stables', 34, 78, false);
+  w.players[0].resources = 2000;
+  issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_spearmen' });
+  issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_swordsmen' });
+  issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_knights' }); // wrong building
+  issue(w, { type: 'train', owner: 0, building: site.id, unit: 'human_knights' }); // not built yet
+  issue(w, { type: 'train', owner: 1, building: rax.id, unit: 'human_spearmen' }); // not theirs
+  issue(w, { type: 'rally', owner: 0, building: rax.id, x: 60, z: 50 });
+  step(w);
+  check('queue takes only valid orders', rax.queue.length === 2 && site.queue.length === 0);
+  check('training costs resources up front', Math.round(w.players[0].resources) === 2000 - 300 - 250);
+  issue(w, { type: 'cancel', owner: 0, building: rax.id, index: 1 });
+  step(w);
+  check('cancelling refunds', rax.queue.length === 1 && Math.round(w.players[0].resources) === 2000 - 300);
+  const before = w.battalions.length;
+  for (let k = 0; k < TICK_RATE * UNIT_TYPES.human_spearmen.trainTime; k++) step(w);
+  const fresh = w.battalions.slice(before);
+  check('a trained battalion appears', fresh.length === 1 && fresh[0].type === 'human_spearmen' && fresh[0].owner === 0);
+  for (let k = 0; k < TICK_RATE * 15; k++) step(w);
+  check('and marches to the rally point', fresh.length === 1 && Math.hypot(fresh[0].x - 60, fresh[0].z - 50) < 3);
+  w.players[0].resources = 0;
+  issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_spearmen' });
+  step(w);
+  check("can't train without the resources", rax.queue.length === 0);
+  w.players[0].resources = 10000;
+  for (let k = 0; k < 7; k++) issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_spearmen' });
+  step(w);
+  check('queues hold at most five', rax.queue.length === 5);
+}
+
+section('Sieges: battalions can tear down buildings');
+{
+  const w = createWorld(1, 128, { flat: true });
+  const farm = addBuilding(w, 1, 'orc_slaughterhouse', 70, 64);
+  const swords = spawnBattalion(w, 0, 'human_swordsmen', 40, 64, 0);
+  const archers = spawnBattalion(w, 0, 'human_archers', 40, 76, 0);
+  issue(w, { type: 'attack', owner: 0, battalions: [swords.id, archers.id], target: farm.id });
+  let t = 0;
+  const hp0 = farm.hp;
+  let archerOnly = 0;
+  while (!isDestroyed(farm) && t++ < TICK_RATE * 120) {
+    step(w);
+    if (t === TICK_RATE * 5) archerOnly = hp0 - farm.hp; // before the swords arrive, only arrows hit
+  }
+  check('a building can be destroyed', isDestroyed(farm), `hp ${farm.hp.toFixed(0)} after ${t / TICK_RATE}s`);
+  check('arrows barely scratch buildings', archerOnly < hp0 * 0.1, `${archerOnly.toFixed(0)}`);
+  check('the ground is free again', w.pathfinder.passable(farm.x, farm.z));
+  check('attackers go idle', swords.siege === null && archers.siege === null);
+  for (let k = 0; k < TICK_RATE * 7; k++) step(w);
+  check('ruins are cleared away', !buildingById(w, farm.id));
+}
+{
+  // Soldiers never end up inside a building's walls.
+  const w = createWorld(2, 128, { flat: true });
+  addBuilding(w, 0, 'human_barracks', 64, 64);
+  const b = spawnBattalion(w, 1, 'orc_warriors', 40, 64, 0);
+  issue(w, { type: 'move', owner: 1, battalions: [b.id], x: 90, z: 64 });
+  let inside = 0;
+  for (let k = 0; k < TICK_RATE * 20; k++) {
+    step(w);
+    inside += b.soldiers.filter((s) => s.x > 61 && s.x < 67 && s.z > 61 && s.z < 67).length;
+  }
+  check('soldiers walk around buildings', inside === 0 && Math.hypot(b.x - 90, b.z - 64) < 3, `inside ${inside}`);
+}
+{
+  const w = createWorld(1);
+  setupSkirmish(w);
+  check('both sides start with the same resources', w.players[0].resources === STARTING_RESOURCES && w.players[1].resources === STARTING_RESOURCES);
+}
+
+// ---------------------------------------------------------------------------
 section('Determinism: the same commands give the same state');
 for (let seed = 1; seed <= 10; seed++) {
   const run = () => {
@@ -286,6 +435,12 @@ for (let seed = 1; seed <= 10; seed++) {
       ids.push(spawnBattalion(w, k % 2, (['human_spearmen', 'orc_warriors', 'human_archers', 'orc_wargs', 'human_knights', 'orc_archers', 'human_swordsmen', 'orc_pikes'] as const)[k], p.x, p.z).id);
     }
     for (let t = 0; t < 1200; t++) {
+      if (t === 0) {
+        addBuilding(w, 0, 'human_fortress', 20, 64);
+        const rax = addBuilding(w, 0, 'human_barracks', 30, 40);
+        for (let k = 0; k < 3; k++) issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_archers' });
+        issue(w, { type: 'build', owner: 0, building: 'human_farm', x: 28, z: 84 });
+      }
       if (t % 60 === 0) {
         const p = randomOpen(w, r);
         issue(w, { type: 'move', owner: 0, battalions: ids.filter((_, i) => i % 2 === 0), x: p.x, z: p.z, facing: r() * 6 });

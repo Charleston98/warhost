@@ -11,3 +11,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc3d9; fon
 #help { position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); color: #f4efe3; background: rgba(28, 24, 18, 0.65); border-radius: 6px; padding: 6px 12px; font-size: 12px; white-space: nowrap; pointer-events: none; }
 #help b { color: #e8c877; font-weight: 600; }
 .select-box { position: fixed; display: none; border: 1px solid #b8ff7a; background: rgba(184, 255, 122, 0.12); pointer-events: none; }
+#resources { position: fixed; top: 12px; right: 12px; color: #f4efe3; background: rgba(28, 24, 18, 0.78); border: 1px solid rgba(214, 186, 120, 0.5); border-radius: 6px; padding: 8px 14px; font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; pointer-events: none; }
+#resources .coin { color: #e8c877; }
+#resources .rate { font-weight: 400; font-size: 12px; color: #b9d98a; margin-left: 6px; }
+#panel { position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%); display: none; min-width: 360px; max-width: 640px; color: #f4efe3; background: rgba(28, 24, 18, 0.85); border: 1px solid rgba(214, 186, 120, 0.55); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+#panel .head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+#panel .head b { color: #e8c877; font-size: 15px; }
+#panel .enemy { color: #ff8a73; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }
+#panel .hp { margin-left: auto; color: #b9ad92; font-size: 12px; font-variant-numeric: tabular-nums; }
+#panel .row { color: #d7ceb8; margin: 4px 0; }
+#panel .hint { color: #a3977c; font-size: 11px; margin-top: 6px; }
+#panel .buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+#panel button { font: inherit; color: #f4efe3; background: #4a3c26; border: 1px solid rgba(214, 186, 120, 0.6); border-radius: 5px; padding: 6px 10px; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; min-width: 104px; }
+#panel button span { font-size: 11px; color: #e8c877; }
+#panel button:hover:not([disabled]) { background: #5e4c30; }
+#panel button[disabled] { opacity: 0.45; cursor: not-allowed; }
+#panel .queue { display: flex; gap: 4px; margin-top: 8px; }
+#panel .queue .item { position: relative; overflow: hidden; background: #2f271a; border: 1px solid rgba(214, 186, 120, 0.4); border-radius: 4px; padding: 3px 8px; font-size: 11px; cursor: pointer; }
+#panel .queue .item i { position: absolute; left: 0; bottom: 0; height: 3px; background: #e8c877; }
+#panel .queue .item:hover { border-color: #ff8a73; }
+#notice { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); color: #f4efe3; background: rgba(28, 24, 18, 0.8); border-radius: 6px; padding: 6px 14px; font-size: 13px; opacity: 0; transition: opacity 0.3s; pointer-events: none; }

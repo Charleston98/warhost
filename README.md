@@ -4,7 +4,7 @@ A battle-focused real-time strategy game for the browser: battalions instead of 
 
 Unofficial and original: no names, art, music or rules text from any commercial game.
 
-**Status:** Milestone 1 (combat). Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
+**Status:** Milestone 2 (base and economy). Each side has a fortress; build farms for income and barracks, archery ranges and stables to train battalions. Milestone 1 (combat): Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
 
 | Class | Beats | Loses to |
 | --- | --- | --- |
@@ -14,6 +14,13 @@ Unofficial and original: no names, art, music or rules text from any commercial 
 | Cavalry | Archers, swords | Pikes |
 
 Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced pikes. A battalion that loses too many soldiers routs: it flees, ignores orders and takes extra damage until it rallies.
+
+## Base building
+
+- Press **Space** with nothing selected to jump to your fortress. Its panel builds a **Farm** (income), **Barracks** (spearmen, swordsmen), **Archery Range** (archers) or **Stables** (knights). Buildings go within 30 of the fortress or 14 of another building.
+- A farm earns up to 8 per second, but only with open land around it: farms placed close together share their land and each earns less. The fortress adds 4 per second.
+- Select a barracks, range or stables to queue up to five battalions. Click a queued item to cancel it for a full refund. Right click the ground to set a rally point.
+- Right click an enemy building with battalions selected to attack it. Foot soldiers tear buildings down; arrows barely scratch them.
 
 ## Controls
 
@@ -26,7 +33,7 @@ Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced
 | Q / E or middle-drag | Rotate |
 | Mouse wheel | Zoom |
 | H | Halt |
-| Space | Centre on selection |
+| Space | Centre on selection, or jump to your fortress |
 
 The **Orcs** button in the top-left corner switches the orcs between holding their ground and attacking. **Reset battle** starts again.
 

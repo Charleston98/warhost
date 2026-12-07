@@ -23,14 +23,28 @@ export class Pathfinder {
   private heapF: Float32Array;
   private heapLen = 0;
 
-  constructor(map: GameMap, clearance = 1) {
+  constructor(private map: GameMap, private clearance = 1) {
     const s = (this.size = map.size);
     this.open = new Uint8Array(s * s);
-    for (let j = 0; j < s; j++) {
-      for (let i = 0; i < s; i++) {
+    this.refresh(0, 0, s - 1, s - 1);
+    this.g = new Float32Array(s * s);
+    this.parent = new Int32Array(s * s);
+    this.seen = new Uint32Array(s * s);
+    this.closed = new Uint32Array(s * s);
+    this.heap = new Int32Array(s * s * 8);
+    this.heapF = new Float32Array(s * s * 8);
+  }
+
+  /** Recompute passability for cells in a rectangle (after a building goes up or comes down). */
+  refresh(i0: number, j0: number, i1: number, j1: number) {
+    const s = this.size, c = this.clearance, map = this.map;
+    const a0 = Math.max(0, i0 - c), a1 = Math.min(s - 1, i1 + c);
+    const b0 = Math.max(0, j0 - c), b1 = Math.min(s - 1, j1 + c);
+    for (let j = b0; j <= b1; j++) {
+      for (let i = a0; i <= a1; i++) {
         let ok = 1;
-        for (let dj = -clearance; dj <= clearance && ok; dj++) {
-          for (let di = -clearance; di <= clearance; di++) {
+        for (let dj = -c; dj <= c && ok; dj++) {
+          for (let di = -c; di <= c; di++) {
             const a = i + di, b = j + dj;
             if (a < 0 || b < 0 || a >= s || b >= s || map.blocked[b * s + a]) {
               ok = 0;
@@ -41,12 +55,6 @@ export class Pathfinder {
         this.open[j * s + i] = ok;
       }
     }
-    this.g = new Float32Array(s * s);
-    this.parent = new Int32Array(s * s);
-    this.seen = new Uint32Array(s * s);
-    this.closed = new Uint32Array(s * s);
-    this.heap = new Int32Array(s * s * 8);
-    this.heapF = new Float32Array(s * s * 8);
   }
 
   passable(x: number, z: number): boolean {

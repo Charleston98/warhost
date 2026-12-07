@@ -64,8 +64,13 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
     { x: size * 0.2, z: size * 0.5 },
     { x: size * 0.8, z: size * 0.5 },
   ];
-  const nearSpawn = (x: number, z: number, r: number) =>
-    spawns.some((s) => Math.hypot(s.x - x, s.z - z) < r);
+  // Each side's base and deployment area: from behind the fortress to in
+  // front of the army, and wide enough for the cavalry on the wings.
+  const inBase = (x: number, z: number) =>
+    spawns.some((s) => {
+      const fwd = (x - s.x) * (s.x < size / 2 ? 1 : -1);
+      return fwd > -16 && fwd < 22 && Math.abs(z - s.z) < 27;
+    });
 
   const W = size + 1;
   const heights = new Float32Array(W * W);
@@ -79,6 +84,13 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
       flat = Math.max(flat, 1 - Math.abs(j - size / 2) / 18);
       flat = Math.min(1, Math.max(0, flat));
       h = h * (1 - 0.6 * flat) + 3.5 * 0.6 * flat;
+      // Level ground for each side's fortress, behind its spawn.
+      for (const s of spawns) {
+        const fx = s.x + (s.x < size / 2 ? -8 : 8);
+        const d = Math.hypot(fx - i, s.z - j);
+        const t = Math.min(1, Math.max(0, (16 - d) / 8));
+        h = h * (1 - t) + 3.5 * t;
+      }
       // Raise the rim so the map reads as a valley.
       const edge = Math.min(i, j, size - i, size - j) / size;
       if (edge < 0.08) h += (0.08 - edge) * 90;
@@ -99,7 +111,7 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
         continue;
       }
       // Keep the spawns and a road between them clear of trees and rocks.
-      if (opts.flat || nearSpawn(cx, cz, 14) || Math.abs(cz - size / 2) < 3) continue;
+      if (opts.flat || inBase(cx, cz) || Math.abs(cz - size / 2) < 3) continue;
       const f = forest(i / size, j / size);
       if (f > 0.66 && rng.next() < 0.55) {
         blocked[j * size + i] = 1;

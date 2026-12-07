@@ -1,7 +1,11 @@
 import { generateMap, isBlocked, type GameMap, type MapOptions } from './map';
 import { Pathfinder, type Point } from './pathfinding';
 import { Rng } from './rng';
-import { COUNTERS, UNIT_TYPES, type UnitClass, type UnitTypeId } from './units';
+import {
+  BUILDING_TYPES, canTrain, destroyBuilding, doorPoint, footprint, incomeOf, insideFootprint, isComplete, isDestroyed,
+  MAX_QUEUE, nearestOnBuilding, placeBuilding, placementProblem, type Building, type BuildingTypeId, type Player,
+} from './buildings';
+import { COUNTERS, UNIT_TYPES, VS_BUILDING, type UnitClass, type UnitTypeId } from './units';
 
 /** Simulation ticks per second. The sim always advances in whole ticks. */
 export const TICK_RATE = 20;
@@ -19,6 +23,8 @@ const ROUT_MORALE = 15;
 const CHARGE_TICKS = 15; // cavalry must gallop this long before a charge tramples
 const ARROW_SPEED = 28;
 const FLANK_BONUS = 1.5;
+export const STARTING_RESOURCES = 1000;
+const BUILDING_CORPSE_TICKS = TICK_RATE * 6; // ruins linger, then vanish
 
 export interface Soldier {
   x: number;
@@ -65,6 +71,8 @@ export interface Battalion {
   soldiers: Soldier[];
   /** Enemy battalion being attacked, or null. */
   target: number | null;
+  /** Enemy building being attacked, or null. Fighting enemy soldiers comes first. */
+  siege: number | null;
   /** True while carrying out a move order: enemies are ignored until arrival. */
   forced: boolean;
   /** 0..100. Below ROUT_MORALE the battalion breaks and flees. */
@@ -107,7 +115,11 @@ export type Command =
       facing?: number;
     }
   | { type: 'attack'; owner: number; battalions: number[]; target: number }
-  | { type: 'stop'; owner: number; battalions: number[] };
+  | { type: 'stop'; owner: number; battalions: number[] }
+  | { type: 'build'; owner: number; building: BuildingTypeId; x: number; z: number }
+  | { type: 'train'; owner: number; building: number; unit: UnitTypeId }
+  | { type: 'cancel'; owner: number; building: number; index: number }
+  | { type: 'rally'; owner: number; building: number; x: number; z: number };
 
 export interface World {
   tick: number;
@@ -118,6 +130,8 @@ export interface World {
   soldierPaths: Pathfinder;
   rng: Rng;
   battalions: Battalion[];
+  buildings: Building[];
+  players: Player[];
   projectiles: Projectile[];
   nextId: number;
   /** Commands to apply at the start of the next tick. */
@@ -134,6 +148,8 @@ export function createWorld(seed: number, mapSize = 128, mapOpts: MapOptions = {
     soldierPaths: new Pathfinder(map, 0),
     rng: new Rng(seed ^ 0x9e3779b9),
     battalions: [],
+    buildings: [],
+    players: [0, 1, 2, 3].map(() => ({ resources: STARTING_RESOURCES })),
     projectiles: [],
     nextId: 1,
     pending: [],
@@ -184,11 +200,15 @@ export function battalionById(w: World, id: number | null): Battalion | undefine
   return id === null ? undefined : w.battalions.find((b) => b.id === id);
 }
 
+export function buildingById(w: World, id: number | null): Building | undefined {
+  return id === null ? undefined : w.buildings.find((b) => b.id === id);
+}
+
 export function spawnBattalion(w: World, owner: number, type: UnitTypeId, x: number, z: number, facing = 0): Battalion {
   const u = UNIT_TYPES[type];
   const b: Battalion = {
     id: w.nextId++, owner, type, x, z, px: x, pz: z, facing, endFacing: facing,
-    path: [], trail: [{ x, z }], soldiers: [], target: null, forced: false,
+    path: [], trail: [{ x, z }], soldiers: [], target: null, siege: null, forced: false,
     morale: 100, routTicks: 0, lastCombatTick: -1000, chargeTicks: 0, repathTick: 0, deadTick: -1,
     side: -1, sideSlot: 0, sideTarget: -1,
   };
@@ -208,7 +228,7 @@ export function issue(w: World, cmd: Command) {
   w.pending.push(cmd);
 }
 
-function commandable(w: World, cmd: Command): Battalion[] {
+function commandable(w: World, cmd: Extract<Command, { battalions: number[] }>): Battalion[] {
   return cmd.battalions
     .map((id) => battalionById(w, id))
     .filter((b): b is Battalion => !!b && b.owner === cmd.owner && !isDead(b) && !isRouting(b));
@@ -239,16 +259,31 @@ function applyMove(w: World, cmd: Extract<Command, { type: 'move' }>) {
     b.endFacing = facing;
     b.trail = [{ x: b.x, z: b.z }];
     b.target = null;
+    b.siege = null;
     b.forced = true;
     for (const s of b.soldiers) s.foeB = s.foe = -1;
   }
 }
 
 function applyAttack(w: World, cmd: Extract<Command, { type: 'attack' }>) {
+  const building = buildingById(w, cmd.target);
+  if (building) {
+    if (isDestroyed(building) || building.owner === cmd.owner) return;
+    for (const b of commandable(w, cmd)) {
+      b.siege = building.id;
+      b.target = null;
+      b.forced = false;
+      b.path = [];
+      b.repathTick = -1000;
+      b.trail = [{ x: b.x, z: b.z }];
+    }
+    return;
+  }
   const target = battalionById(w, cmd.target);
   if (!target || isDead(target) || target.owner === cmd.owner) return;
   for (const b of commandable(w, cmd)) {
     b.target = target.id;
+    b.siege = null;
     b.forced = false;
     b.path = [];
     b.repathTick = -1000; // plan a route on the next step
@@ -260,9 +295,79 @@ function applyStop(w: World, cmd: Extract<Command, { type: 'stop' }>) {
   for (const b of commandable(w, cmd)) {
     b.path = [];
     b.target = null;
+    b.siege = null;
     b.forced = false;
     b.endFacing = b.facing;
   }
+}
+
+function applyBuild(w: World, cmd: Extract<Command, { type: 'build' }>) {
+  if (BUILDING_TYPES[cmd.building].kind === 'fortress') return;
+  if (placementProblem(w, cmd.owner, cmd.building, cmd.x, cmd.z)) return;
+  w.players[cmd.owner].resources -= BUILDING_TYPES[cmd.building].cost;
+  placeBuilding(w, cmd.owner, cmd.building, cmd.x, cmd.z);
+}
+
+function ownBuilding(w: World, owner: number, id: number): Building | undefined {
+  const b = buildingById(w, id);
+  return b && b.owner === owner && !isDestroyed(b) ? b : undefined;
+}
+
+function applyTrain(w: World, cmd: Extract<Command, { type: 'train' }>) {
+  const b = ownBuilding(w, cmd.owner, cmd.building);
+  if (!b || !canTrain(w, b, cmd.unit)) return;
+  const u = UNIT_TYPES[cmd.unit];
+  w.players[cmd.owner].resources -= u.cost;
+  const ticks = Math.round(u.trainTime * TICK_RATE);
+  b.queue.push({ unit: cmd.unit, ticksLeft: ticks, total: ticks });
+}
+
+function applyCancel(w: World, cmd: Extract<Command, { type: 'cancel' }>) {
+  const b = ownBuilding(w, cmd.owner, cmd.building);
+  if (!b || cmd.index < 0 || cmd.index >= b.queue.length) return;
+  const [item] = b.queue.splice(cmd.index, 1);
+  w.players[cmd.owner].resources += UNIT_TYPES[item.unit].cost;
+}
+
+function applyRally(w: World, cmd: Extract<Command, { type: 'rally' }>) {
+  const b = ownBuilding(w, cmd.owner, cmd.building);
+  if (b && BUILDING_TYPES[b.type].trains.length) b.rally = { x: cmd.x, z: cmd.z };
+}
+
+/** Construction, income and training. */
+function stepEconomy(w: World) {
+  for (const b of w.buildings) {
+    if (isDestroyed(b)) continue;
+    const t = BUILDING_TYPES[b.type];
+    if (!isComplete(b)) {
+      const rate = DT / t.buildTime;
+      b.progress = Math.min(1, b.progress + rate);
+      b.hp = Math.min(t.hp, b.hp + t.hp * 0.9 * rate);
+      continue;
+    }
+    const item = b.queue[0];
+    if (item && --item.ticksLeft <= 0) {
+      b.queue.shift();
+      const p = w.pathfinder.nearestPassable(doorPoint(b), 12) ?? doorPoint(b);
+      const fresh = spawnBattalion(w, b.owner, item.unit, p.x, p.z, b.door);
+      if (b.rally) applyMove(w, { type: 'move', owner: b.owner, battalions: [fresh.id], x: b.rally.x, z: b.rally.z });
+    }
+  }
+  for (let owner = 0; owner < w.players.length; owner++) w.players[owner].resources += incomeOf(w, owner) * DT;
+}
+
+function damageBuilding(w: World, b: Building, damage: number) {
+  if (isDestroyed(b)) return;
+  b.hp -= damage;
+  if (b.hp <= 0) {
+    destroyBuilding(w, b);
+    for (const o of w.battalions) if (o.siege === b.id) o.siege = null;
+  }
+}
+
+/** A building placed by the scenario, already built (fortresses, test setups). */
+export function addBuilding(w: World, owner: number, type: BuildingTypeId, x: number, z: number, complete = true): Building {
+  return placeBuilding(w, owner, type, x, z, complete);
 }
 
 function moveToward(s: { x: number; z: number }, tx: number, tz: number, maxStep: number): number {
@@ -473,7 +578,10 @@ function planBattalion(w: World, b: Battalion) {
       target = near;
     }
   }
-  if (!target) return;
+  if (!target) {
+    if (b.siege !== null) planSiege(w, b);
+    return;
+  }
 
   const d = nearestSoldierDist(target, b.x, b.z);
   const face = Math.atan2(target.z - b.z, target.x - b.x);
@@ -511,6 +619,32 @@ function planBattalion(w: World, b: Battalion) {
   } else {
     b.path = [];
     b.endFacing = face;
+  }
+}
+
+/** March on a building and stand at its wall (or within bowshot). */
+function planSiege(w: World, b: Battalion) {
+  const u = UNIT_TYPES[b.type];
+  const bld = buildingById(w, b.siege);
+  if (!bld || isDestroyed(bld)) {
+    b.siege = null;
+    b.path = [];
+    return;
+  }
+  const edge = nearestOnBuilding(bld, b.x, b.z);
+  const d = dist(b.x, b.z, edge.x, edge.z);
+  b.endFacing = Math.atan2(edge.z - b.z, edge.x - b.x);
+  const want = u.range ? u.range - 3 : formationDepth(b) / 2 + 0.8;
+  if (d <= want) {
+    b.path = [];
+    return;
+  }
+  if (w.tick - b.repathTick >= REPATH_TICKS || !b.path.length) {
+    // Head for the spot outside the wall nearest to us.
+    const k = (d - want * 0.9) / d;
+    const goal = w.pathfinder.nearestPassable({ x: b.x + (edge.x - b.x) * k, z: b.z + (edge.z - b.z) * k }, 8) ?? edge;
+    b.path = w.pathfinder.find({ x: b.x, z: b.z }, goal) ?? [];
+    b.repathTick = w.tick;
   }
 }
 
@@ -730,6 +864,37 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
       }
     }
 
+    // Siege: soldiers with nobody to fight attack the building's walls.
+    const bld = !target && b.siege !== null ? buildingById(w, b.siege) : undefined;
+    if (bld && !goal && s.foe < 0 && !isRouting(b) && !isDestroyed(bld)) {
+      const edge = nearestOnBuilding(bld, s.x, s.z);
+      const d = dist(edge.x, edge.z, s.x, s.z);
+      if (u.range) {
+        if (!isMoving(b) && d <= u.range && s.cooldown === 0) {
+          const n = BUILDING_TYPES[bld.type].size;
+          const lead = d / ARROW_SPEED;
+          w.projectiles.push({
+            owner: b.owner, cls: u.class, damage: u.rangedDamage!, x0: s.x, z0: s.z,
+            x1: bld.i0 + 0.5 + w.rng.next() * (n - 1), z1: bld.j0 + 0.5 + w.rng.next() * (n - 1),
+            tick0: w.tick, tick1: w.tick + Math.max(1, Math.round(lead * TICK_RATE)),
+          });
+          s.cooldown = Math.round(u.rangedInterval! * TICK_RATE) + w.rng.int(8);
+          s.attackTick = w.tick;
+        }
+      } else if (dist(b.x, b.z, edge.x, edge.z) < ENGAGE_DIST + 4 || d < 3) {
+        if (d <= u.radius + u.reach + 0.3) {
+          if (s.cooldown === 0) {
+            damageBuilding(w, bld, u.damage * VS_BUILDING[u.class]);
+            s.cooldown = interval;
+            s.attackTick = w.tick;
+          }
+          goal = { x: s.x, z: s.z };
+        } else {
+          goal = edge;
+        }
+      }
+    }
+
     // Otherwise hold formation.
     if (!goal && s.foe < 0) {
       const slot = slotPos(b, i, alive.length);
@@ -803,7 +968,12 @@ function stepProjectiles(w: World, grid: Grid) {
         hit = e;
       }
     }
-    if (hit) hurt(w, hit.b, hit.s, p.damage * COUNTERS[p.cls][UNIT_TYPES[hit.b.type].class], p.x0, p.z0);
+    if (hit) {
+      hurt(w, hit.b, hit.s, p.damage * COUNTERS[p.cls][UNIT_TYPES[hit.b.type].class], p.x0, p.z0);
+      continue;
+    }
+    const bld = w.buildings.find((b) => b.owner !== p.owner && !isDestroyed(b) && insideFootprint(b, p.x1, p.z1, 0.2));
+    if (bld) damageBuilding(w, bld, p.damage * VS_BUILDING[p.cls]);
   }
   w.projectiles = keep;
 }
@@ -839,8 +1009,13 @@ export function step(w: World) {
   for (const c of cmds) {
     if (c.type === 'move') applyMove(w, c);
     else if (c.type === 'attack') applyAttack(w, c);
-    else applyStop(w, c);
+    else if (c.type === 'stop') applyStop(w, c);
+    else if (c.type === 'build') applyBuild(w, c);
+    else if (c.type === 'train') applyTrain(w, c);
+    else if (c.type === 'cancel') applyCancel(w, c);
+    else applyRally(w, c);
   }
+  stepEconomy(w);
   for (const b of w.battalions) if (!isDead(b)) planBattalion(w, b);
   for (const b of w.battalions) stepBanner(w, b);
   const grid = new Grid(w);
@@ -851,10 +1026,12 @@ export function step(w: World) {
   separate(w, new Grid(w));
   // Clear away battalions whose last soldier fell long ago.
   w.battalions = w.battalions.filter((b) => !isDead(b) || w.tick - b.deadTick < CORPSE_TICKS);
+  w.buildings = w.buildings.filter((b) => !isDestroyed(b) || w.tick - b.destroyedTick < BUILDING_CORPSE_TICKS);
   w.tick++;
 }
 
 export const CORPSE_TIME = CORPSE_TICKS;
+export { MAX_QUEUE, footprint };
 
 /** Deterministic fingerprint of the simulation state, for tests and desync checks. */
 export function stateHash(w: World): string {
@@ -866,6 +1043,13 @@ export function stateHash(w: World): string {
   mix(w.tick);
   mix(w.rng.state);
   mix(w.projectiles.length);
+  for (const p of w.players) mix(p.resources);
+  for (const b of w.buildings) {
+    mix(b.id);
+    mix(b.hp);
+    mix(b.progress);
+    for (const q of b.queue) mix(q.ticksLeft);
+  }
   for (const b of w.battalions) {
     mix(b.id);
     mix(b.x);
