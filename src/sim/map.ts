@@ -1,0 +1,131 @@
+import { Rng } from './rng';
+
+export type ObstacleKind = 'tree' | 'rock';
+
+export interface Obstacle {
+  kind: ObstacleKind;
+  x: number;
+  z: number;
+  scale: number;
+  rot: number;
+}
+
+/**
+ * The battlefield. World units: 1 unit = 1 grid cell. x runs east, z runs south.
+ * Cell (i, j) covers [i, i+1] x [j, j+1].
+ */
+export interface GameMap {
+  size: number;
+  /** Vertex heights, (size+1) x (size+1). */
+  heights: Float32Array;
+  /** 1 if the cell is impassable (cliff, rock, tree). size x size. */
+  blocked: Uint8Array;
+  obstacles: Obstacle[];
+  /** Areas kept clear for each side's starting army. */
+  spawns: { x: number; z: number }[];
+}
+
+function lattice(rng: Rng, n: number): Float32Array {
+  const a = new Float32Array((n + 1) * (n + 1));
+  for (let i = 0; i < a.length; i++) a[i] = rng.next();
+  return a;
+}
+
+/** Smooth value noise sampled from a seeded lattice. */
+function makeNoise(rng: Rng, cells: number) {
+  const g = lattice(rng, cells);
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+  return (u: number, v: number) => {
+    // u, v in [0, 1]
+    const x = Math.min(u * cells, cells - 1e-6);
+    const y = Math.min(v * cells, cells - 1e-6);
+    const i = Math.floor(x), j = Math.floor(y);
+    const fx = smooth(x - i), fy = smooth(y - j);
+    const w = cells + 1;
+    const a = g[j * w + i], b = g[j * w + i + 1];
+    const c = g[(j + 1) * w + i], d = g[(j + 1) * w + i + 1];
+    return a + (b - a) * fx + (c - a) * fy + (a - b - c + d) * fx * fy;
+  };
+}
+
+export function generateMap(seed: number, size = 128): GameMap {
+  const rng = new Rng(seed);
+  const n1 = makeNoise(rng, 4);
+  const n2 = makeNoise(rng, 9);
+  const n3 = makeNoise(rng, 20);
+  const forest = makeNoise(rng, 7);
+
+  const spawns = [
+    { x: size * 0.2, z: size * 0.5 },
+    { x: size * 0.8, z: size * 0.5 },
+  ];
+  const nearSpawn = (x: number, z: number, r: number) =>
+    spawns.some((s) => Math.hypot(s.x - x, s.z - z) < r);
+
+  const W = size + 1;
+  const heights = new Float32Array(W * W);
+  for (let j = 0; j <= size; j++) {
+    for (let i = 0; i <= size; i++) {
+      const u = i / size, v = j / size;
+      let h = n1(u, v) * 9 + n2(u, v) * 3.5 + n3(u, v) * 0.8;
+      // Flatten the spawn plains and the central field.
+      let flat = 0;
+      for (const s of spawns) flat = Math.max(flat, 1 - Math.hypot(s.x - i, s.z - j) / 22);
+      flat = Math.max(flat, 1 - Math.abs(j - size / 2) / 18);
+      flat = Math.min(1, Math.max(0, flat));
+      h = h * (1 - 0.6 * flat) + 3.5 * 0.6 * flat;
+      // Raise the rim so the map reads as a valley.
+      const edge = Math.min(i, j, size - i, size - j) / size;
+      if (edge < 0.08) h += (0.08 - edge) * 90;
+      heights[j * W + i] = h;
+    }
+  }
+
+  const blocked = new Uint8Array(size * size);
+  const obstacles: Obstacle[] = [];
+  for (let j = 0; j < size; j++) {
+    for (let i = 0; i < size; i++) {
+      const hs = [heights[j * W + i], heights[j * W + i + 1], heights[(j + 1) * W + i], heights[(j + 1) * W + i + 1]];
+      const slope = Math.max(...hs) - Math.min(...hs);
+      const cx = i + 0.5, cz = j + 0.5;
+      const edge = Math.min(i, j, size - 1 - i, size - 1 - j);
+      if (edge < 2 || slope > 1.6) {
+        blocked[j * size + i] = 1;
+        continue;
+      }
+      // Keep the spawns and a road between them clear of trees and rocks.
+      if (nearSpawn(cx, cz, 14) || Math.abs(cz - size / 2) < 3) continue;
+      const f = forest(i / size, j / size);
+      if (f > 0.66 && rng.next() < 0.55) {
+        blocked[j * size + i] = 1;
+        obstacles.push({ kind: 'tree', x: cx + rng.range(-0.2, 0.2), z: cz + rng.range(-0.2, 0.2), scale: rng.range(0.8, 1.3), rot: rng.range(0, Math.PI * 2) });
+      } else if (slope > 1.0 && rng.next() < 0.25) {
+        blocked[j * size + i] = 1;
+        obstacles.push({ kind: 'rock', x: cx, z: cz, scale: rng.range(0.6, 1.1), rot: rng.range(0, Math.PI * 2) });
+      } else if (rng.next() < 0.004) {
+        // Lone rocks scattered on open ground.
+        blocked[j * size + i] = 1;
+        obstacles.push({ kind: 'rock', x: cx, z: cz, scale: rng.range(0.5, 0.9), rot: rng.range(0, Math.PI * 2) });
+      }
+    }
+  }
+  return { size, heights, blocked, obstacles, spawns };
+}
+
+/** Bilinear terrain height at a world position. */
+export function heightAt(map: GameMap, x: number, z: number): number {
+  const s = map.size, W = s + 1;
+  const cx = Math.min(Math.max(x, 0), s - 1e-6);
+  const cz = Math.min(Math.max(z, 0), s - 1e-6);
+  const i = Math.floor(cx), j = Math.floor(cz);
+  const fx = cx - i, fz = cz - j;
+  const a = map.heights[j * W + i], b = map.heights[j * W + i + 1];
+  const c = map.heights[(j + 1) * W + i], d = map.heights[(j + 1) * W + i + 1];
+  return a * (1 - fx) * (1 - fz) + b * fx * (1 - fz) + c * (1 - fx) * fz + d * fx * fz;
+}
+
+export function isBlocked(map: GameMap, x: number, z: number): boolean {
+  const i = Math.floor(x), j = Math.floor(z);
+  if (i < 0 || j < 0 || i >= map.size || j >= map.size) return true;
+  return map.blocked[j * map.size + i] === 1;
+}

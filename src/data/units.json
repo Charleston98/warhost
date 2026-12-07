@@ -1,0 +1,20 @@
+{
+  "human_spearmen": {
+    "faction": "humans",
+    "name": "Spearmen",
+    "soldiers": 15,
+    "cols": 5,
+    "spacing": 1.15,
+    "speed": 4.2,
+    "radius": 0.35
+  },
+  "orc_warriors": {
+    "faction": "orcs",
+    "name": "Orc Warriors",
+    "soldiers": 15,
+    "cols": 5,
+    "spacing": 1.2,
+    "speed": 4.6,
+    "radius": 0.4
+  }
+}

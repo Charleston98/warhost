@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Warhost</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud">
+      <div class="title">Warhost <span id="build"></span></div>
+      <div id="selection">No battalions selected</div>
+      <div id="stats"></div>
+    </div>
+    <div id="help">
+      <b>Left click / drag</b> select · <b>Shift</b> add · <b>⌘A</b> select all ·
+      <b>Right click</b> move · <b>Right drag</b> move and face ·
+      <b>WASD</b> / screen edge pan · <b>Q E</b> or middle drag rotate · <b>Wheel</b> zoom · <b>Space</b> centre on selection
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,177 @@
+/**
+ * Headless simulation checks. Run with `npm test`.
+ * Every rules or movement change should add a check here.
+ */
+import { performance } from 'node:perf_hooks';
+import { isBlocked } from '../src/sim/map';
+import { aliveCount, createWorld, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
+
+let failures = 0;
+let checks = 0;
+function check(name: string, ok: boolean, detail = '') {
+  checks++;
+  if (!ok) {
+    failures++;
+    console.log(`  FAIL ${name}${detail ? ` — ${detail}` : ''}`);
+  }
+}
+function section(name: string) {
+  console.log(`• ${name}`);
+}
+
+/** Random passable point. */
+function randomOpen(w: World, r: () => number) {
+  for (;;) {
+    const x = 4 + r() * (w.map.size - 8), z = 4 + r() * (w.map.size - 8);
+    if (w.pathfinder.passable(x, z)) return { x, z };
+  }
+}
+
+function lcg(seed: number) {
+  let s = seed >>> 0;
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+}
+
+// ---------------------------------------------------------------------------
+section('Maps: spawns open, borders closed, obstacles on blocked cells');
+for (let seed = 1; seed <= 50; seed++) {
+  const w = createWorld(seed);
+  const m = w.map;
+  for (const s of m.spawns) check(`seed ${seed} spawn passable`, w.pathfinder.passable(s.x, s.z));
+  check(`seed ${seed} border blocked`, isBlocked(m, 0.5, 0.5) && isBlocked(m, m.size - 0.5, m.size / 2));
+  check(`seed ${seed} obstacles on blocked cells`, m.obstacles.every((o) => isBlocked(m, o.x, o.z)));
+  const p = w.pathfinder.find(m.spawns[0], m.spawns[1]);
+  check(`seed ${seed} spawns connected`, !!p && Math.hypot(p[p.length - 1].x - m.spawns[1].x, p[p.length - 1].z - m.spawns[1].z) < 1.5);
+}
+
+// ---------------------------------------------------------------------------
+section('Pathfinding: 2000 random paths never cross blocked ground');
+{
+  let bad = 0, unreachable = 0;
+  for (let seed = 1; seed <= 20; seed++) {
+    const w = createWorld(seed);
+    const r = lcg(seed * 77);
+    for (let k = 0; k < 100; k++) {
+      const a = randomOpen(w, r), b = randomOpen(w, r);
+      const path = w.pathfinder.find(a, b);
+      if (!path) {
+        unreachable++;
+        continue;
+      }
+      // The first and last steps touch arbitrary points, so check those with a thin ray.
+      let prev = a;
+      path.forEach((p, i) => {
+        const thin = i === 0 || i === path.length - 1;
+        if (!w.pathfinder.lineOfSight(prev, p, thin ? 0 : 0.3)) bad++;
+        prev = p;
+      });
+    }
+  }
+  check('no path segment crosses blocked cells', bad === 0, `${bad} bad segments`);
+  check('paths found between open points', unreachable === 0, `${unreachable} unreachable`);
+}
+{
+  const w = createWorld(3);
+  const inside = w.map.obstacles.find((o) => o.kind === 'tree')!;
+  const path = w.pathfinder.find(w.map.spawns[0], inside);
+  check('path to a blocked goal stops next to it', !!path && w.pathfinder.passable(path[path.length - 1].x, path[path.length - 1].z));
+}
+
+// ---------------------------------------------------------------------------
+section('Movement: battalions arrive in formation and face the ordered way');
+for (let seed = 1; seed <= 30; seed++) {
+  const w = createWorld(seed);
+  const [s0, s1] = w.map.spawns;
+  const a = spawnBattalion(w, 0, 'human_spearmen', s0.x, s0.z - 4);
+  const b = spawnBattalion(w, 0, 'human_spearmen', s0.x, s0.z + 4);
+  const facing = Math.PI; // face west on arrival
+  issue(w, { type: 'move', owner: 0, battalions: [a.id, b.id], x: s1.x, z: s1.z, facing });
+  step(w); // the order takes effect on the next tick
+  let t = 1;
+  while ((isMoving(a) || isMoving(b)) && t < TICK_RATE * 120) {
+    step(w);
+    t++;
+  }
+  for (let k = 0; k < TICK_RATE * 4; k++) step(w); // let the ranks settle and turn
+  check(`seed ${seed} both arrive`, !isMoving(a) && !isMoving(b), `${t} ticks`);
+  for (const bt of [a, b]) {
+    check(`seed ${seed} near target`, Math.hypot(bt.x - s1.x, bt.z - s1.z) < 14, `${Math.hypot(bt.x - s1.x, bt.z - s1.z).toFixed(1)}`);
+    check(`seed ${seed} faces west`, Math.abs(Math.atan2(Math.sin(bt.facing - facing), Math.cos(bt.facing - facing))) < 0.05);
+    check(`seed ${seed} all alive`, aliveCount(bt) === 15);
+    check(`seed ${seed} no soldier on blocked ground`, bt.soldiers.every((s) => !isBlocked(w.map, s.x, s.z)));
+    // Soldiers should be close to their formation slots.
+    let worst = 0;
+    bt.soldiers.forEach((s, i) => {
+      const [f, l] = slotOffset(bt.type, i, 15);
+      const sx = bt.x + Math.cos(bt.facing) * f - Math.sin(bt.facing) * l;
+      const sz = bt.z + Math.sin(bt.facing) * f + Math.cos(bt.facing) * l;
+      if (isBlocked(w.map, sx, sz)) return; // slot is inside an obstacle
+      worst = Math.max(worst, Math.hypot(sx - s.x, sz - s.z));
+    });
+    check(`seed ${seed} formation holds`, worst < 1.5, `worst slot error ${worst.toFixed(2)}`);
+  }
+  check(`seed ${seed} battalions side by side, not stacked`, Math.hypot(a.x - b.x, a.z - b.z) > 5);
+}
+{
+  const w = createWorld(5);
+  const s = w.map.spawns[0];
+  const mine = spawnBattalion(w, 0, 'human_spearmen', s.x, s.z);
+  issue(w, { type: 'move', owner: 1, battalions: [mine.id], x: s.x + 10, z: s.z });
+  for (let k = 0; k < 40; k++) step(w);
+  check("a player can't order another player's battalion", Math.hypot(mine.x - s.x, mine.z - s.z) < 0.01);
+}
+
+// ---------------------------------------------------------------------------
+section('Determinism: the same commands give the same state');
+for (let seed = 1; seed <= 10; seed++) {
+  const run = () => {
+    const w = createWorld(seed);
+    const r = lcg(seed);
+    const ids: number[] = [];
+    for (let k = 0; k < 8; k++) {
+      const p = randomOpen(w, r);
+      ids.push(spawnBattalion(w, k % 2, k % 2 ? 'orc_warriors' : 'human_spearmen', p.x, p.z).id);
+    }
+    for (let t = 0; t < 600; t++) {
+      if (t % 60 === 0) {
+        const p = randomOpen(w, r);
+        issue(w, { type: 'move', owner: 0, battalions: ids.filter((_, i) => i % 2 === 0), x: p.x, z: p.z, facing: r() * 6 });
+        const q = randomOpen(w, r);
+        issue(w, { type: 'move', owner: 1, battalions: ids.filter((_, i) => i % 2 === 1), x: q.x, z: q.z });
+      }
+      step(w);
+    }
+    return stateHash(w);
+  };
+  const h1 = run(), h2 = run();
+  check(`seed ${seed} replay matches`, h1 === h2, `${h1} vs ${h2}`);
+}
+
+// ---------------------------------------------------------------------------
+section('Performance: 600 soldiers, 30 seconds of marching');
+{
+  const w = createWorld(7);
+  const r = lcg(7);
+  const ids: number[] = [];
+  for (let k = 0; k < 40; k++) {
+    const p = randomOpen(w, r);
+    ids.push(spawnBattalion(w, k % 2, k % 2 ? 'orc_warriors' : 'human_spearmen', p.x, p.z).id);
+  }
+  const t0 = performance.now();
+  const ticks = TICK_RATE * 30;
+  for (let t = 0; t < ticks; t++) {
+    if (t % 100 === 0) {
+      for (const owner of [0, 1]) {
+        const p = randomOpen(w, r);
+        issue(w, { type: 'move', owner, battalions: ids.filter((_, i) => i % 2 === owner), x: p.x, z: p.z });
+      }
+    }
+    step(w);
+  }
+  const msPerTick = (performance.now() - t0) / ticks;
+  console.log(`  ${msPerTick.toFixed(2)} ms per tick (budget 50 ms at ${TICK_RATE} Hz; aim for under 5)`);
+  check('sim tick under 5 ms with 600 soldiers', msPerTick < 5, `${msPerTick.toFixed(2)} ms`);
+}
+
+console.log(`\n${checks - failures}/${checks} checks passed`);
+if (failures) process.exit(1);
