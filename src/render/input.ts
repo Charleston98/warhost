@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { heightAt } from '../sim/map';
-import { issue, type World } from '../sim/world';
+import { isDead, issue, type Battalion, type World } from '../sim/world';
 
 const DRAG_PX = 6;
 const FACING_DRAG = 1.5; // world units of right-drag before it sets facing
@@ -8,15 +8,18 @@ const FACING_DRAG = 1.5; // world units of right-drag before it sets facing
 /**
  * Mouse controls:
  * - Left click / drag: select battalions (Shift adds).
- * - Right click: move. Right drag: move and face the drag direction.
+ * - Right click: move, or attack the enemy battalion under the cursor.
+ * - Right drag: move and face the drag direction.
  */
 export class Input {
   readonly selected = new Set<number>();
+  /** Battalion under the mouse cursor, if any. */
+  hovered: number | null = null;
   private ray = new THREE.Raycaster();
   private ndc = new THREE.Vector2();
   private boxEl: HTMLDivElement;
   private leftDown: { x: number; y: number } | null = null;
-  private rightDown: { x: number; z: number } | null = null;
+  private rightDown: { x: number; z: number; enemy: Battalion | null } | null = null;
   private arrow: THREE.ArrowHelper;
   private markers: { mesh: THREE.Mesh; born: number }[] = [];
   onChange = () => {};
@@ -46,6 +49,9 @@ export class Input {
         this.selectAll();
       }
       if (e.key === 'Escape') this.setSelection([]);
+      if (e.key.toLowerCase() === 'h' && this.selected.size) {
+        issue(this.world, { type: 'stop', owner: this.player, battalions: [...this.selected] });
+      }
     });
   }
 
@@ -58,6 +64,37 @@ export class Input {
     return hit ? { x: hit.point.x, z: hit.point.z } : null;
   }
 
+  /** Nearest battalion under a screen position, optionally filtered. */
+  pickBattalion(cx: number, cy: number, filter: (b: Battalion) => boolean): Battalion | null {
+    let best: Battalion | null = null, bestD = 22;
+    for (const b of this.world.battalions) {
+      if (isDead(b) || !filter(b)) continue;
+      for (const s of b.soldiers) {
+        if (!s.alive) continue;
+        const p = this.screenOf(s.x, s.z);
+        const d = Math.hypot(p.x - cx, p.y - cy);
+        if (p.visible && d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+    }
+    return best;
+  }
+
+  /** Drop selected battalions that no longer exist or have been wiped out. */
+  prune() {
+    let changed = false;
+    for (const id of this.selected) {
+      const b = this.world.battalions.find((x) => x.id === id);
+      if (!b || isDead(b)) {
+        this.selected.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.onChange();
+  }
+
   setSelection(ids: number[], add = false) {
     if (!add) this.selected.clear();
     for (const id of ids) this.selected.add(id);
@@ -65,7 +102,7 @@ export class Input {
   }
 
   selectAll() {
-    this.setSelection(this.world.battalions.filter((b) => b.owner === this.player).map((b) => b.id));
+    this.setSelection(this.world.battalions.filter((b) => b.owner === this.player && !isDead(b)).map((b) => b.id));
   }
 
   /** Order the current selection to move. */
@@ -79,11 +116,18 @@ export class Input {
     if (e.button === 0) this.leftDown = { x: e.clientX, y: e.clientY };
     if (e.button === 2) {
       const g = this.groundAt(e.clientX, e.clientY);
-      if (g && this.selected.size) this.rightDown = g;
+      const enemy = this.pickBattalion(e.clientX, e.clientY, (b) => b.owner !== this.player);
+      if (g && this.selected.size) this.rightDown = { ...g, enemy };
     }
   }
 
   private move(e: MouseEvent) {
+    // Crosshair over enemies when there is something to send at them.
+    if (e.target === this.dom) {
+      const under = this.pickBattalion(e.clientX, e.clientY, () => true);
+      this.hovered = under?.id ?? null;
+      this.dom.style.cursor = under && under.owner !== this.player && this.selected.size ? 'crosshair' : 'default';
+    }
     if (this.leftDown) {
       const x0 = Math.min(this.leftDown.x, e.clientX), y0 = Math.min(this.leftDown.y, e.clientY);
       const w = Math.abs(e.clientX - this.leftDown.x), h = Math.abs(e.clientY - this.leftDown.y);
@@ -120,8 +164,13 @@ export class Input {
       this.rightDown = null;
       this.arrow.visible = false;
       const g = this.groundAt(e.clientX, e.clientY);
-      let facing: number | undefined;
-      if (g && Math.hypot(g.x - start.x, g.z - start.z) > FACING_DRAG) facing = Math.atan2(g.z - start.z, g.x - start.x);
+      const dragged = !!g && Math.hypot(g.x - start.x, g.z - start.z) > FACING_DRAG;
+      if (start.enemy && !dragged) {
+        issue(this.world, { type: 'attack', owner: this.player, battalions: [...this.selected], target: start.enemy.id });
+        this.marker(start.enemy.x, start.enemy.z, '#ff6a4d');
+        return;
+      }
+      const facing = dragged ? Math.atan2(g!.z - start.z, g!.x - start.x) : undefined;
       this.order(start.x, start.z, facing);
     }
   }
@@ -136,7 +185,7 @@ export class Input {
     const [l, rr] = [Math.min(x0, x1), Math.max(x0, x1)];
     const [t, bb] = [Math.min(y0, y1), Math.max(y0, y1)];
     const ids = this.world.battalions
-      .filter((b) => b.owner === this.player)
+      .filter((b) => b.owner === this.player && !isDead(b))
       .filter((b) =>
         b.soldiers.some((s) => {
           if (!s.alive) return false;
@@ -149,34 +198,21 @@ export class Input {
   }
 
   private clickSelect(cx: number, cy: number, add: boolean) {
-    // Nearest soldier on screen within a small radius.
-    let best: number | null = null, bestD = 22;
-    for (const b of this.world.battalions) {
-      if (b.owner !== this.player) continue;
-      for (const s of b.soldiers) {
-        if (!s.alive) continue;
-        const p = this.screenOf(s.x, s.z);
-        const d = Math.hypot(p.x - cx, p.y - cy);
-        if (p.visible && d < bestD) {
-          bestD = d;
-          best = b.id;
-        }
-      }
-    }
-    if (best === null) {
+    const b = this.pickBattalion(cx, cy, (x) => x.owner === this.player);
+    if (!b) {
       if (!add) this.setSelection([]);
       return;
     }
-    if (add && this.selected.has(best)) {
-      this.selected.delete(best);
+    if (add && this.selected.has(b.id)) {
+      this.selected.delete(b.id);
       this.onChange();
-    } else this.setSelection([best], add);
+    } else this.setSelection([b.id], add);
   }
 
-  private marker(x: number, z: number) {
+  private marker(x: number, z: number, color = '#b8ff7a') {
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.6, 0.9, 20).rotateX(-Math.PI / 2),
-      new THREE.MeshBasicMaterial({ color: '#b8ff7a', transparent: true, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false }),
     );
     mesh.position.set(x, heightAt(this.world.map, x, z) + 0.1, z);
     this.scene.add(mesh);

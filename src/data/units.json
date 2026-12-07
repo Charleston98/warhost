@@ -1,20 +1,10 @@
 {
-  "human_spearmen": {
-    "faction": "humans",
-    "name": "Spearmen",
-    "soldiers": 15,
-    "cols": 5,
-    "spacing": 1.15,
-    "speed": 4.2,
-    "radius": 0.35
-  },
-  "orc_warriors": {
-    "faction": "orcs",
-    "name": "Orc Warriors",
-    "soldiers": 15,
-    "cols": 5,
-    "spacing": 1.2,
-    "speed": 4.6,
-    "radius": 0.4
-  }
+  "human_spearmen": {"faction": "humans", "name": "Spearmen", "class": "pike", "soldiers": 15, "cols": 5, "spacing": 1.15, "speed": 4.2, "radius": 0.35, "hp": 60, "damage": 3.2, "attackInterval": 1.2, "reach": 1.1},
+  "human_swordsmen": {"faction": "humans", "name": "Swordsmen", "class": "infantry", "soldiers": 15, "cols": 5, "spacing": 1.15, "speed": 4.4, "radius": 0.35, "hp": 75, "damage": 4.4, "attackInterval": 1.0, "reach": 0.6},
+  "human_archers": {"faction": "humans", "name": "Archers", "class": "archer", "soldiers": 15, "cols": 5, "spacing": 1.2, "speed": 4.4, "radius": 0.33, "hp": 40, "damage": 1.6, "attackInterval": 1.0, "reach": 0.5, "range": 24, "rangedDamage": 10, "rangedInterval": 1.5},
+  "human_knights": {"faction": "humans", "name": "Knights", "class": "cavalry", "soldiers": 6, "cols": 3, "spacing": 1.9, "speed": 8.5, "radius": 0.7, "hp": 220, "damage": 7, "attackInterval": 1.1, "reach": 0.7, "trample": 30},
+  "orc_warriors": {"faction": "orcs", "name": "Orc Warriors", "class": "infantry", "soldiers": 15, "cols": 5, "spacing": 1.2, "speed": 4.6, "radius": 0.4, "hp": 70, "damage": 4.8, "attackInterval": 1.0, "reach": 0.6},
+  "orc_pikes": {"faction": "orcs", "name": "Orc Pikes", "class": "pike", "soldiers": 15, "cols": 5, "spacing": 1.2, "speed": 4.4, "radius": 0.4, "hp": 58, "damage": 3.2, "attackInterval": 1.2, "reach": 1.1},
+  "orc_archers": {"faction": "orcs", "name": "Orc Archers", "class": "archer", "soldiers": 15, "cols": 5, "spacing": 1.2, "speed": 4.6, "radius": 0.38, "hp": 38, "damage": 1.6, "attackInterval": 1.0, "reach": 0.5, "range": 22, "rangedDamage": 10, "rangedInterval": 1.5},
+  "orc_wargs": {"faction": "orcs", "name": "Warg Riders", "class": "cavalry", "soldiers": 6, "cols": 3, "spacing": 1.9, "speed": 9, "radius": 0.7, "hp": 200, "damage": 7.5, "attackInterval": 1.0, "reach": 0.7, "trample": 28}
 }

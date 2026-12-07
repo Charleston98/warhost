@@ -1,7 +1,10 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc3d9; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; user-select: none; }
 #game { display: block; width: 100vw; height: 100vh; cursor: default; }
-#hud { position: fixed; top: 12px; left: 12px; color: #f4efe3; background: rgba(28, 24, 18, 0.72); border: 1px solid rgba(214, 186, 120, 0.5); border-radius: 6px; padding: 10px 14px; min-width: 230px; font-size: 13px; line-height: 1.5; pointer-events: none; }
+#hud { position: fixed; top: 12px; left: 12px; color: #f4efe3; background: rgba(28, 24, 18, 0.72); border: 1px solid rgba(214, 186, 120, 0.5); border-radius: 6px; padding: 10px 14px; min-width: 230px; max-width: 420px; font-size: 13px; line-height: 1.5; pointer-events: none; }
+#hud .buttons { margin-top: 8px; display: flex; gap: 6px; pointer-events: auto; }
+#hud button { font: inherit; font-size: 12px; color: #f4efe3; background: #4a3c26; border: 1px solid rgba(214, 186, 120, 0.6); border-radius: 4px; padding: 3px 9px; cursor: pointer; }
+#hud button:hover { background: #5e4c30; }
 #hud .title { font-weight: 700; font-size: 15px; letter-spacing: 0.04em; color: #e8c877; }
 #build { font-weight: 400; font-size: 11px; color: #b9ad92; margin-left: 6px; }
 #stats { font-size: 11px; color: #b9ad92; font-variant-numeric: tabular-nums; }

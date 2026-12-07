@@ -4,7 +4,9 @@
  */
 import { performance } from 'node:perf_hooks';
 import { isBlocked } from '../src/sim/map';
-import { aliveCount, createWorld, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
+import { UNIT_TYPES, type UnitTypeId } from '../src/sim/units';
+import { aliveCount, battalionById, CORPSE_TIME, createWorld, flankMultiplier, isDead, isRouting, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
+import { duel } from './battle';
 
 let failures = 0;
 let checks = 0;
@@ -122,6 +124,115 @@ for (let seed = 1; seed <= 30; seed++) {
 }
 
 // ---------------------------------------------------------------------------
+section('Counters: each class beats the one it should, for both factions');
+{
+  const byClass = (c: string) => (Object.keys(UNIT_TYPES) as UnitTypeId[]).filter((t) => UNIT_TYPES[t].class === c);
+  const beats: [string, string][] = [
+    ['pike', 'cavalry'],
+    ['cavalry', 'archer'],
+    ['cavalry', 'infantry'],
+    ['archer', 'infantry'],
+    ['archer', 'pike'],
+    ['infantry', 'pike'],
+  ];
+  for (const [w1, l1] of beats) {
+    for (const a of byClass(w1)) {
+      for (const b of byClass(l1)) {
+        for (let seed = 1; seed <= 3; seed++) {
+          // Either side may start the fight.
+          const r1 = duel(a, b, seed);
+          check(`${a} beats ${b} (seed ${seed})`, r1.winner === 'a', JSON.stringify(r1));
+          const r2 = duel(b, a, seed);
+          check(`${a} beats ${b} when attacked (seed ${seed})`, r2.winner === 'b', JSON.stringify(r2));
+        }
+      }
+    }
+  }
+}
+
+section('Battles end: every pairing is decided within three minutes');
+{
+  const types = Object.keys(UNIT_TYPES) as UnitTypeId[];
+  for (const a of types) for (const b of types) {
+    const r = duel(a, b, 2);
+    check(`${a} vs ${b} decided`, r.winner !== 'draw', JSON.stringify(r));
+  }
+}
+
+section('Combat rules');
+{
+  // Arrows never hurt their own side.
+  const w = createWorld(1, 128, { flat: true });
+  const friend = spawnBattalion(w, 0, 'human_swordsmen', 60, 64);
+  for (const s of friend.soldiers) {
+    w.projectiles.push({ owner: 0, cls: 'archer', damage: 50, x0: 40, z0: 64, x1: s.x, z1: s.z, tick0: 0, tick1: 1 });
+  }
+  step(w);
+  step(w);
+  check('arrows never hit friends', friend.soldiers.every((s) => s.hp === UNIT_TYPES.human_swordsmen.hp));
+}
+{
+  // Attacks from behind do more damage than attacks from the front.
+  const w = createWorld(1, 128, { flat: true });
+  const b = spawnBattalion(w, 1, 'orc_pikes', 60, 64, 0); // facing east
+  check('hit from the front: normal damage', flankMultiplier(b, 63, 64) === 1);
+  check('hit from the side: normal damage', flankMultiplier(b, 60, 70) === 1);
+  check('hit from behind: extra damage', flankMultiplier(b, 56, 64) > 1);
+}
+{
+  // Losing badly makes a battalion rout: it flees and ignores orders until it recovers.
+  const w = createWorld(3, 128, { flat: true });
+  const a = spawnBattalion(w, 0, 'human_archers', 50, 64, 0);
+  const b = spawnBattalion(w, 1, 'orc_wargs', 75, 64, Math.PI);
+  issue(w, { type: 'attack', owner: 1, battalions: [b.id], target: a.id });
+  let t = 0;
+  while (!isRouting(a) && !isDead(a) && t++ < TICK_RATE * 60) step(w);
+  check('archers charged by cavalry rout', isRouting(a), `alive ${aliveCount(a)}`);
+  if (isRouting(a)) {
+    // Order it straight back at the enemy; it should keep running the other way.
+    const x0 = a.x, z0 = a.z, awayX = a.x - b.x, awayZ = a.z - b.z;
+    issue(w, { type: 'move', owner: 0, battalions: [a.id], x: b.x, z: b.z });
+    for (let k = 0; k < TICK_RATE * 2; k++) step(w);
+    const fled = ((a.x - x0) * awayX + (a.z - z0) * awayZ) / (Math.hypot(awayX, awayZ) || 1);
+    check('routing battalion flees and ignores orders', fled > 5, `fled ${fled.toFixed(1)}`);
+  }
+}
+{
+  // Idle battalions engage nearby enemies; marching battalions keep marching.
+  const w = createWorld(1, 128, { flat: true });
+  const idle = spawnBattalion(w, 0, 'human_swordsmen', 50, 64, 0);
+  const enemy = spawnBattalion(w, 1, 'orc_warriors', 62, 64, Math.PI);
+  for (let k = 0; k < 3; k++) step(w);
+  check('idle battalion engages an enemy that comes close', idle.target === enemy.id && enemy.target === idle.id);
+
+  const w2 = createWorld(1, 128, { flat: true });
+  const marcher = spawnBattalion(w2, 0, 'human_knights', 30, 70, 0);
+  spawnBattalion(w2, 1, 'orc_warriors', 64, 64, Math.PI);
+  issue(w2, { type: 'move', owner: 0, battalions: [marcher.id], x: 100, z: 70 });
+  for (let k = 0; k < TICK_RATE * 15; k++) step(w2);
+  check('a battalion on a move order passes enemies by', marcher.x > 90, `x ${marcher.x.toFixed(1)}`);
+}
+{
+  // The fallen stay on the field for a while, then the battalion is cleared away.
+  const w = createWorld(1, 128, { flat: true });
+  const a = spawnBattalion(w, 0, 'human_knights', 50, 64, 0);
+  const b = spawnBattalion(w, 1, 'orc_archers', 70, 64, Math.PI);
+  issue(w, { type: 'attack', owner: 0, battalions: [a.id], target: b.id });
+  let t = 0;
+  while (!isDead(b) && t++ < TICK_RATE * 120) {
+    step(w);
+    if (isRouting(b)) issue(w, { type: 'attack', owner: 0, battalions: [a.id], target: b.id });
+  }
+  check('a battalion can be wiped out', isDead(b));
+  const deadAt = w.tick;
+  step(w);
+  check('the fallen stay on the field', !!battalionById(w, b.id));
+  while (w.tick - deadAt <= CORPSE_TIME) step(w);
+  check('then the battalion is cleared away', !battalionById(w, b.id));
+  check('the attacker goes idle', a.target === null);
+}
+
+// ---------------------------------------------------------------------------
 section('Determinism: the same commands give the same state');
 for (let seed = 1; seed <= 10; seed++) {
   const run = () => {
@@ -130,9 +241,9 @@ for (let seed = 1; seed <= 10; seed++) {
     const ids: number[] = [];
     for (let k = 0; k < 8; k++) {
       const p = randomOpen(w, r);
-      ids.push(spawnBattalion(w, k % 2, k % 2 ? 'orc_warriors' : 'human_spearmen', p.x, p.z).id);
+      ids.push(spawnBattalion(w, k % 2, (['human_spearmen', 'orc_warriors', 'human_archers', 'orc_wargs', 'human_knights', 'orc_archers', 'human_swordsmen', 'orc_pikes'] as const)[k], p.x, p.z).id);
     }
-    for (let t = 0; t < 600; t++) {
+    for (let t = 0; t < 1200; t++) {
       if (t % 60 === 0) {
         const p = randomOpen(w, r);
         issue(w, { type: 'move', owner: 0, battalions: ids.filter((_, i) => i % 2 === 0), x: p.x, z: p.z, facing: r() * 6 });
@@ -148,7 +259,7 @@ for (let seed = 1; seed <= 10; seed++) {
 }
 
 // ---------------------------------------------------------------------------
-section('Performance: 600 soldiers, 30 seconds of marching');
+section('Performance: 600 soldiers, 30 seconds of marching and fighting');
 {
   const w = createWorld(7);
   const r = lcg(7);

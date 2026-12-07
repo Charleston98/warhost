@@ -4,8 +4,9 @@ import { RtsCamera } from './render/camera';
 import { Input } from './render/input';
 import { buildProps } from './render/props';
 import { buildTerrain } from './render/terrain';
-import { UNIT_TYPES } from './sim/units';
-import { createWorld, DT, issue, spawnBattalion, step } from './sim/world';
+import { runBattleAi } from './sim/ai';
+import { UNIT_TYPES, type UnitTypeId } from './sim/units';
+import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, spawnBattalion, step, type Battalion } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const seed = Number(params.get('seed') ?? 7);
@@ -15,14 +16,32 @@ const PLAYER = 0;
 // --- Simulation -------------------------------------------------------------
 const world = createWorld(seed);
 const [west, east] = world.map.spawns;
-const rows = stress ? 5 : 2;
-const perSide = stress ? 20 : 4;
-for (let k = 0; k < perSide; k++) {
-  const col = Math.floor(k / rows), row = k % rows;
-  const dz = (row - (rows - 1) / 2) * 8 + (col % 2) * 2;
-  spawnBattalion(world, 0, 'human_spearmen', west.x - col * 6, west.z + dz, 0);
-  spawnBattalion(world, 1, 'orc_warriors', east.x + col * 6, east.z + dz, Math.PI);
+// Each side: a front line of pikes and swords, archers behind, cavalry on the wings.
+const ARMIES: Record<number, { pike: UnitTypeId; sword: UnitTypeId; archer: UnitTypeId; cav: UnitTypeId }> = {
+  0: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights' },
+  1: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs' },
+};
+function deploy(owner: number, at: { x: number; z: number }, facing: number, reps: number) {
+  const a = ARMIES[owner];
+  const fwdX = Math.cos(facing), fwdZ = Math.sin(facing);
+  const latX = -fwdZ, latZ = fwdX;
+  const place = (type: UnitTypeId, fwd: number, lat: number) =>
+    spawnBattalion(world, owner, type, at.x + fwdX * fwd + latX * lat, at.z + fwdZ * fwd + latZ * lat, facing);
+  for (let r = 0; r < reps; r++) {
+    const back = -r * 16;
+    place(a.pike, back, -4);
+    place(a.sword, back, 4);
+    place(a.sword, back, -12);
+    place(a.pike, back, 12);
+    place(a.archer, back - 8, -5);
+    place(a.archer, back - 8, 5);
+    place(a.cav, back - 4, -21);
+    place(a.cav, back - 4, 21);
+  }
 }
+deploy(0, west, 0, stress ? 4 : 1);
+deploy(1, east, Math.PI, stress ? 4 : 1);
+let orcsAttack = params.has('attack');
 
 // --- Scene ------------------------------------------------------------------
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -51,20 +70,41 @@ const army = new ArmyView();
 scene.add(army.group);
 
 const rts = new RtsCamera(world.map, canvas);
-rts.lookAt(west.x + 14, west.z);
+rts.lookAt(west.x + 12, west.z);
 
 const input = new Input(world, PLAYER, rts.camera, terrain, scene, canvas);
 const selectionEl = document.getElementById('selection')!;
-input.onChange = () => {
-  const mine = world.battalions.filter((b) => input.selected.has(b.id));
+function status(b: Battalion): string {
+  if (isRouting(b)) return 'routing!';
+  if (b.target !== null) return 'fighting';
+  if (isMoving(b)) return 'marching';
+  return 'idle';
+}
+function updateSelection() {
+  const mine = world.battalions.filter((b) => input.selected.has(b.id) && !isDead(b));
   if (!mine.length) {
     selectionEl.textContent = 'No battalions selected';
+    return;
+  }
+  if (mine.length === 1) {
+    const b = mine[0], u = UNIT_TYPES[b.type];
+    selectionEl.textContent = `${u.name} · ${aliveCount(b)}/${u.soldiers} · health ${Math.round(hpFraction(b) * 100)}% · morale ${Math.max(0, Math.round(b.morale))}% · ${status(b)}`;
     return;
   }
   const byType = new Map<string, number>();
   for (const b of mine) byType.set(UNIT_TYPES[b.type].name, (byType.get(UNIT_TYPES[b.type].name) ?? 0) + 1);
   selectionEl.textContent = [...byType].map(([n, c]) => `${c} × ${n}`).join(', ');
-};
+}
+input.onChange = updateSelection;
+const aiBtn = document.getElementById('ai') as HTMLButtonElement;
+const syncAiBtn = () => (aiBtn.textContent = orcsAttack ? 'Orcs: attacking' : 'Orcs: holding');
+aiBtn.addEventListener('click', () => {
+  orcsAttack = !orcsAttack;
+  syncAiBtn();
+  aiBtn.blur();
+});
+syncAiBtn();
+document.getElementById('reset')!.addEventListener('click', () => location.reload());
 addEventListener('keydown', (e) => {
   if (e.key === ' ') {
     const sel = world.battalions.filter((b) => input.selected.has(b.id));
@@ -94,13 +134,15 @@ function frame(now: number) {
   acc += dt;
   const t0 = performance.now();
   while (acc >= DT) {
+    if (orcsAttack) runBattleAi(world, 1);
     step(world);
     acc -= DT;
   }
+  input.prune();
   simMs = simMs * 0.9 + (performance.now() - t0) * 0.1;
   rts.update(dt);
   input.update();
-  army.update(world, acc / DT, input.selected, now / 1000);
+  army.update(world, acc / DT, input.selected, now / 1000, rts.camera, input.hovered);
   renderer.render(scene, rts.camera);
 
   frames++;
@@ -108,7 +150,9 @@ function frame(now: number) {
     fps = (frames * 1000) / (now - fpsTime);
     frames = 0;
     fpsTime = now;
-    statsEl.textContent = `${fps.toFixed(0)} fps · ${soldierCount} soldiers · sim ${simMs.toFixed(2)} ms · tick ${world.tick}`;
+    const alive = world.battalions.reduce((n, b) => n + aliveCount(b), 0);
+    statsEl.textContent = `${fps.toFixed(0)} fps · ${alive}/${soldierCount} soldiers · sim ${simMs.toFixed(2)} ms · tick ${world.tick}`;
+    updateSelection();
   }
   requestAnimationFrame(frame);
 }
@@ -116,5 +160,14 @@ requestAnimationFrame(frame);
 
 // Debug handle for play-testing from the console.
 Object.assign(window, {
-  warhost: { world, input, rts, issue, renderer, scene, advance: (ticks: number) => { for (let k = 0; k < ticks; k++) step(world); } },
+  warhost: {
+    world, input, rts, issue, renderer, scene,
+    advance: (ticks: number) => {
+      for (let k = 0; k < ticks; k++) {
+        if (orcsAttack) runBattleAi(world, 1);
+        step(world);
+      }
+    },
+    setOrcsAttack: (on: boolean) => { orcsAttack = on; syncAiBtn(); },
+  },
 });

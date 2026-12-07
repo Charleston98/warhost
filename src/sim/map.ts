@@ -48,7 +48,12 @@ function makeNoise(rng: Rng, cells: number) {
   };
 }
 
-export function generateMap(seed: number, size = 128): GameMap {
+export interface MapOptions {
+  /** Flat, empty arena with only the border walls. For tests. */
+  flat?: boolean;
+}
+
+export function generateMap(seed: number, size = 128, opts: MapOptions = {}): GameMap {
   const rng = new Rng(seed);
   const n1 = makeNoise(rng, 4);
   const n2 = makeNoise(rng, 9);
@@ -67,7 +72,7 @@ export function generateMap(seed: number, size = 128): GameMap {
   for (let j = 0; j <= size; j++) {
     for (let i = 0; i <= size; i++) {
       const u = i / size, v = j / size;
-      let h = n1(u, v) * 9 + n2(u, v) * 3.5 + n3(u, v) * 0.8;
+      let h = opts.flat ? 3.5 : n1(u, v) * 9 + n2(u, v) * 3.5 + n3(u, v) * 0.8;
       // Flatten the spawn plains and the central field.
       let flat = 0;
       for (const s of spawns) flat = Math.max(flat, 1 - Math.hypot(s.x - i, s.z - j) / 22);
@@ -94,7 +99,7 @@ export function generateMap(seed: number, size = 128): GameMap {
         continue;
       }
       // Keep the spawns and a road between them clear of trees and rocks.
-      if (nearSpawn(cx, cz, 14) || Math.abs(cz - size / 2) < 3) continue;
+      if (opts.flat || nearSpawn(cx, cz, 14) || Math.abs(cz - size / 2) < 3) continue;
       const f = forest(i / size, j / size);
       if (f > 0.66 && rng.next() < 0.55) {
         blocked[j * size + i] = 1;

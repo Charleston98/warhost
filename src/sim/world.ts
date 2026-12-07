@@ -1,7 +1,7 @@
-import { generateMap, isBlocked, type GameMap } from './map';
+import { generateMap, isBlocked, type GameMap, type MapOptions } from './map';
 import { Pathfinder, type Point } from './pathfinding';
 import { Rng } from './rng';
-import { UNIT_TYPES, type UnitTypeId } from './units';
+import { COUNTERS, UNIT_TYPES, type UnitClass, type UnitTypeId } from './units';
 
 /** Simulation ticks per second. The sim always advances in whole ticks. */
 export const TICK_RATE = 20;
@@ -9,6 +9,16 @@ export const DT = 1 / TICK_RATE;
 
 const TURN_RATE = Math.PI * 1.2; // radians per second
 const CATCH_UP = 1.35; // soldiers run this much faster than the banner to reach their slot
+const MELEE_ACQUIRE = 16; // idle melee battalions engage enemies this close
+const ENGAGE_DIST = 9; // inside this, soldiers leave formation and pick their own foes
+const FOE_SEARCH = 9; // a soldier looks for foes this far from itself
+const REPATH_TICKS = 20;
+const CORPSE_TICKS = TICK_RATE * 12; // how long the fallen stay on the field
+const ROUT_TICKS = TICK_RATE * 8;
+const ROUT_MORALE = 15;
+const CHARGE_TICKS = 15; // cavalry must gallop this long before a charge tramples
+const ARROW_SPEED = 28;
+const FLANK_BONUS = 1.5;
 
 export interface Soldier {
   x: number;
@@ -17,6 +27,18 @@ export interface Soldier {
   px: number;
   pz: number;
   alive: boolean;
+  hp: number;
+  /** Ticks until the next attack. */
+  cooldown: number;
+  /** Index of the soldier this one is fighting in its battalion's target, or -1. */
+  foe: number;
+  /** Ticks left stunned after being trampled. */
+  stun: number;
+  /** Ticks before this soldier can be trampled again. */
+  trampleCd: number;
+  /** Tick of the last attack, for the lunge animation. */
+  attackTick: number;
+  deathTick: number;
   /** Own route back to the formation, used only after getting stuck. */
   route: Point[];
   /** Ticks spent far from target without making progress. */
@@ -40,17 +62,45 @@ export interface Battalion {
   /** Recent banner positions; soldiers cut off from their slot follow this trail. */
   trail: Point[];
   soldiers: Soldier[];
+  /** Enemy battalion being attacked, or null. */
+  target: number | null;
+  /** True while carrying out a move order: enemies are ignored until arrival. */
+  forced: boolean;
+  /** 0..100. Below ROUT_MORALE the battalion breaks and flees. */
+  morale: number;
+  routTicks: number;
+  lastCombatTick: number;
+  /** Ticks the banner has been moving at speed (cavalry charge). */
+  chargeTicks: number;
+  repathTick: number;
+  /** Tick the last soldier fell, or -1. */
+  deadTick: number;
 }
 
-export type Command = {
-  type: 'move';
+export interface Projectile {
   owner: number;
-  battalions: number[];
-  x: number;
-  z: number;
-  /** Facing on arrival; if omitted, face the direction of travel. */
-  facing?: number;
-};
+  cls: UnitClass;
+  damage: number;
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+  tick0: number;
+  tick1: number;
+}
+
+export type Command =
+  | {
+      type: 'move';
+      owner: number;
+      battalions: number[];
+      x: number;
+      z: number;
+      /** Facing on arrival; if omitted, face the direction of travel. */
+      facing?: number;
+    }
+  | { type: 'attack'; owner: number; battalions: number[]; target: number }
+  | { type: 'stop'; owner: number; battalions: number[] };
 
 export interface World {
   tick: number;
@@ -61,13 +111,14 @@ export interface World {
   soldierPaths: Pathfinder;
   rng: Rng;
   battalions: Battalion[];
+  projectiles: Projectile[];
   nextId: number;
   /** Commands to apply at the start of the next tick. */
   pending: Command[];
 }
 
-export function createWorld(seed: number, mapSize = 128): World {
-  const map = generateMap(seed, mapSize);
+export function createWorld(seed: number, mapSize = 128, mapOpts: MapOptions = {}): World {
+  const map = generateMap(seed, mapSize, mapOpts);
   return {
     tick: 0,
     seed,
@@ -76,12 +127,14 @@ export function createWorld(seed: number, mapSize = 128): World {
     soldierPaths: new Pathfinder(map, 0),
     rng: new Rng(seed ^ 0x9e3779b9),
     battalions: [],
+    projectiles: [],
     nextId: 1,
     pending: [],
   };
 }
 
 const angleDiff = (a: number, b: number) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+const dist = (ax: number, az: number, bx: number, bz: number) => Math.hypot(ax - bx, az - bz);
 
 /** Formation slot offset for soldier i: [forward, lateral]. */
 export function slotOffset(type: UnitTypeId, i: number, count: number): [number, number] {
@@ -100,19 +153,43 @@ function slotPos(b: Battalion, i: number, count: number): Point {
   return { x: b.x + cos * fwd - sin * lat, z: b.z + sin * fwd + cos * lat };
 }
 
+export const aliveCount = (b: Battalion) => b.soldiers.reduce((n, s) => n + (s.alive ? 1 : 0), 0);
+export const isDead = (b: Battalion) => b.deadTick >= 0;
+export const isRouting = (b: Battalion) => b.routTicks > 0;
+export const isMoving = (b: Battalion) => b.path.length > 0;
+export const hpFraction = (b: Battalion) => {
+  const u = UNIT_TYPES[b.type];
+  return b.soldiers.reduce((n, s) => n + (s.alive ? s.hp : 0), 0) / (u.hp * u.soldiers);
+};
+
 export function formationWidth(b: Battalion): number {
   const u = UNIT_TYPES[b.type];
   return Math.min(u.cols, aliveCount(b)) * u.spacing;
 }
 
-export const aliveCount = (b: Battalion) => b.soldiers.reduce((n, s) => n + (s.alive ? 1 : 0), 0);
+function formationDepth(b: Battalion): number {
+  const u = UNIT_TYPES[b.type];
+  const n = Math.max(1, aliveCount(b));
+  return Math.ceil(n / Math.min(u.cols, n)) * u.spacing;
+}
+
+export function battalionById(w: World, id: number | null): Battalion | undefined {
+  return id === null ? undefined : w.battalions.find((b) => b.id === id);
+}
 
 export function spawnBattalion(w: World, owner: number, type: UnitTypeId, x: number, z: number, facing = 0): Battalion {
   const u = UNIT_TYPES[type];
-  const b: Battalion = { id: w.nextId++, owner, type, x, z, px: x, pz: z, facing, endFacing: facing, path: [], trail: [{ x, z }], soldiers: [] };
+  const b: Battalion = {
+    id: w.nextId++, owner, type, x, z, px: x, pz: z, facing, endFacing: facing,
+    path: [], trail: [{ x, z }], soldiers: [], target: null, forced: false,
+    morale: 100, routTicks: 0, lastCombatTick: -1000, chargeTicks: 0, repathTick: 0, deadTick: -1,
+  };
   for (let i = 0; i < u.soldiers; i++) {
     const p = slotPos(b, i, u.soldiers);
-    b.soldiers.push({ x: p.x, z: p.z, px: p.x, pz: p.z, alive: true, route: [], stuck: 0 });
+    b.soldiers.push({
+      x: p.x, z: p.z, px: p.x, pz: p.z, alive: true, hp: u.hp, cooldown: 0, foe: -1,
+      stun: 0, trampleCd: 0, attackTick: -100, deathTick: -1, route: [], stuck: 0,
+    });
   }
   w.battalions.push(b);
   return b;
@@ -123,15 +200,19 @@ export function issue(w: World, cmd: Command) {
   w.pending.push(cmd);
 }
 
-function applyMove(w: World, cmd: Command) {
-  const group = cmd.battalions
-    .map((id) => w.battalions.find((b) => b.id === id))
-    .filter((b): b is Battalion => !!b && b.owner === cmd.owner);
+function commandable(w: World, cmd: Command): Battalion[] {
+  return cmd.battalions
+    .map((id) => battalionById(w, id))
+    .filter((b): b is Battalion => !!b && b.owner === cmd.owner && !isDead(b) && !isRouting(b));
+}
+
+function applyMove(w: World, cmd: Extract<Command, { type: 'move' }>) {
+  const group = commandable(w, cmd);
   if (!group.length) return;
 
   const cx = group.reduce((s, b) => s + b.x, 0) / group.length;
   const cz = group.reduce((s, b) => s + b.z, 0) / group.length;
-  const facing = cmd.facing ?? (Math.hypot(cmd.x - cx, cmd.z - cz) > 0.5 ? Math.atan2(cmd.z - cz, cmd.x - cx) : group[0].facing);
+  const facing = cmd.facing ?? (dist(cmd.x, cmd.z, cx, cz) > 0.5 ? Math.atan2(cmd.z - cz, cmd.x - cx) : group[0].facing);
 
   // Line the battalions up side by side, perpendicular to the facing. Sort by
   // where they stand along that line now, so their paths don't cross.
@@ -146,10 +227,33 @@ function applyMove(w: World, cmd: Command) {
     const mid = offset + widths[k] / 2;
     offset += widths[k] + gap;
     const dest = { x: cmd.x + latX * mid, z: cmd.z + latZ * mid };
-    const path = w.pathfinder.find({ x: b.x, z: b.z }, dest);
-    b.path = path ?? [];
+    b.path = w.pathfinder.find({ x: b.x, z: b.z }, dest) ?? [];
     b.endFacing = facing;
     b.trail = [{ x: b.x, z: b.z }];
+    b.target = null;
+    b.forced = true;
+    for (const s of b.soldiers) s.foe = -1;
+  }
+}
+
+function applyAttack(w: World, cmd: Extract<Command, { type: 'attack' }>) {
+  const target = battalionById(w, cmd.target);
+  if (!target || isDead(target) || target.owner === cmd.owner) return;
+  for (const b of commandable(w, cmd)) {
+    b.target = target.id;
+    b.forced = false;
+    b.path = [];
+    b.repathTick = -1000; // plan a route on the next step
+    b.trail = [{ x: b.x, z: b.z }];
+  }
+}
+
+function applyStop(w: World, cmd: Extract<Command, { type: 'stop' }>) {
+  for (const b of commandable(w, cmd)) {
+    b.path = [];
+    b.target = null;
+    b.forced = false;
+    b.endFacing = b.facing;
   }
 }
 
@@ -164,72 +268,6 @@ function moveToward(s: { x: number; z: number }, tx: number, tz: number, maxStep
   s.x += (dx / d) * maxStep;
   s.z += (dz / d) * maxStep;
   return maxStep;
-}
-
-function stepBattalion(w: World, b: Battalion) {
-  const u = UNIT_TYPES[b.type];
-  b.px = b.x;
-  b.pz = b.z;
-
-  // How far behind are the soldiers? Slow the banner so the formation holds.
-  const alive = b.soldiers.filter((s) => s.alive);
-  let lag = 0;
-  alive.forEach((s, i) => {
-    const p = openSlot(w, b, slotPos(b, i, alive.length));
-    lag = Math.max(lag, Math.hypot(p.x - s.x, p.z - s.z));
-  });
-  // Never stop completely, so one stuck soldier can't freeze the battalion.
-  const pace = lag > 6 ? 0.25 : lag > 3 ? 0.5 : lag > 2 ? 0.75 : 1;
-
-  if (b.path.length) {
-    const wp = b.path[0];
-    const want = Math.atan2(wp.z - b.z, wp.x - b.x);
-    const diff = angleDiff(b.facing, want);
-    const maxTurn = TURN_RATE * DT;
-    b.facing += Math.max(-maxTurn, Math.min(maxTurn, diff));
-    // Wheel on the spot for sharp turns, then march.
-    const turnPace = Math.abs(diff) > 1.2 ? 0.25 : 1;
-    const step = u.speed * DT * pace * turnPace;
-    moveToward(b, wp.x, wp.z, step);
-    if (b.x === wp.x && b.z === wp.z) b.path.shift();
-    const last = b.trail[b.trail.length - 1];
-    if (Math.hypot(last.x - b.x, last.z - b.z) > 1) {
-      b.trail.push({ x: b.x, z: b.z });
-      if (b.trail.length > 80) b.trail.shift();
-    }
-  } else {
-    const diff = angleDiff(b.facing, b.endFacing);
-    const maxTurn = TURN_RATE * DT;
-    b.facing += Math.max(-maxTurn, Math.min(maxTurn, diff));
-  }
-
-  alive.forEach((s, i) => {
-    s.px = s.x;
-    s.pz = s.z;
-    const slot = slotPos(b, i, alive.length);
-    let p: Point;
-    if (s.route.length) {
-      // Following a private route after getting stuck; drop it once the slot is in sight.
-      if (clearLine(w, s.x, s.z, slot.x, slot.z)) s.route = [];
-      p = s.route.length ? s.route[0] : soldierTarget(w, b, s, slot);
-    } else {
-      p = soldierTarget(w, b, s, slot);
-    }
-    const ox = s.x, oz = s.z;
-    const want = Math.hypot(p.x - s.x, p.z - s.z);
-    moveToward(s, p.x, p.z, u.speed * CATCH_UP * DT);
-    collideTerrain(w, s, ox, oz);
-    if (s.route.length && Math.hypot(s.route[0].x - s.x, s.route[0].z - s.z) < 0.2) s.route.shift();
-
-    // Stuck: far from where it wants to be and barely moving. Plan a route.
-    const moved = Math.hypot(s.x - ox, s.z - oz);
-    s.stuck = want > 1 && moved < u.speed * DT * 0.2 ? s.stuck + 1 : 0;
-    if (s.stuck > 10) {
-      s.stuck = 0;
-      const goal = openSlot(w, b, slot);
-      s.route = w.soldierPaths.find({ x: s.x, z: s.z }, goal) ?? [];
-    }
-  });
 }
 
 /** True if nothing blocks a straight walk between two points. */
@@ -250,13 +288,12 @@ function openSlot(w: World, b: Battalion, slot: Point): Point {
 }
 
 /**
- * Where a soldier should walk this tick. Normally straight to its slot; if
- * the slot is inside an obstacle it is pulled towards the banner, and if the
- * way is blocked the soldier follows the banner's trail instead.
+ * Where a soldier should walk to keep formation. Normally straight to its
+ * slot; if the way is blocked it follows the banner's trail instead.
  */
 function soldierTarget(w: World, b: Battalion, s: Soldier, slot: Point): Point {
   const p = openSlot(w, b, slot);
-  if (Math.hypot(p.x - s.x, p.z - s.z) < 1.5 || clearLine(w, s.x, s.z, p.x, p.z)) return p;
+  if (dist(p.x, p.z, s.x, s.z) < 1.5 || clearLine(w, s.x, s.z, p.x, p.z)) return p;
   for (let k = b.trail.length - 1; k >= 0; k--) {
     const t = b.trail[k];
     if (clearLine(w, s.x, s.z, t.x, t.z)) return t;
@@ -277,46 +314,430 @@ function collideTerrain(w: World, s: Soldier, ox: number, oz: number) {
   }
 }
 
-/** Push overlapping soldiers apart using a spatial hash. */
-function separate(w: World) {
-  const cell = 1;
-  const grid = new Map<number, Soldier[]>();
-  const radius = new Map<Soldier, number>();
-  const key = (i: number, j: number) => j * 4096 + i;
-  for (const b of w.battalions) {
-    const r = UNIT_TYPES[b.type].radius;
-    for (const s of b.soldiers) {
-      if (!s.alive) continue;
-      radius.set(s, r);
-      const k = key(Math.floor(s.x / cell), Math.floor(s.z / cell));
-      let list = grid.get(k);
-      if (!list) grid.set(k, (list = []));
-      list.push(s);
+// ---------------------------------------------------------------------------
+// Damage and morale
+
+/** Hits from behind the formation's front rank do extra damage (not on a battalion that is already fleeing). */
+export function flankMultiplier(b: Battalion, fromX: number, fromZ: number): number {
+  if (isRouting(b)) return 1;
+  const ax = fromX - b.x, az = fromZ - b.z;
+  return ax * Math.cos(b.facing) + az * Math.sin(b.facing) < -formationDepth(b) / 2 ? FLANK_BONUS : 1;
+}
+
+function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: number, fromZ: number) {
+  if (!s.alive) return;
+  const flank = flankMultiplier(b, fromX, fromZ);
+  const fromBehind = flank > 1;
+  let d = damage * flank;
+  if (isRouting(b)) d *= 1.5;
+  s.hp -= d;
+  b.lastCombatTick = w.tick;
+  if (fromBehind) b.morale -= 0.4;
+  if (s.hp <= 0) {
+    s.alive = false;
+    s.hp = 0;
+    s.deathTick = w.tick;
+    s.route = [];
+    b.morale -= (100 / UNIT_TYPES[b.type].soldiers) * 1.3;
+    if (aliveCount(b) === 0) {
+      b.deadTick = w.tick;
+      b.path = [];
+      b.target = null;
     }
   }
+  if (!isDead(b) && !isRouting(b) && b.morale < ROUT_MORALE) rout(w, b);
+  // An idle battalion that is hit fights back.
+  if (!isDead(b) && b.target === null && !b.forced && !isRouting(b)) {
+    const attacker = nearestEnemy(w, b, 40, fromX, fromZ);
+    if (attacker) b.target = attacker.id;
+  }
+}
+
+/** The battalion breaks and runs away from the nearest enemy. */
+function rout(w: World, b: Battalion) {
+  b.routTicks = ROUT_TICKS;
+  b.target = null;
+  b.forced = false;
+  const enemy = nearestEnemy(w, b, 60);
+  let dx = -Math.cos(b.facing), dz = -Math.sin(b.facing);
+  if (enemy) {
+    const d = dist(b.x, b.z, enemy.x, enemy.z) || 1;
+    dx = (b.x - enemy.x) / d;
+    dz = (b.z - enemy.z) / d;
+  }
+  const dest = { x: b.x + dx * 30, z: b.z + dz * 30 };
+  b.path = w.pathfinder.find({ x: b.x, z: b.z }, dest) ?? [];
+  b.trail = [{ x: b.x, z: b.z }];
+  for (const s of b.soldiers) s.foe = -1;
+}
+
+function nearestEnemy(w: World, b: Battalion, maxDist: number, fromX = b.x, fromZ = b.z): Battalion | undefined {
+  let best: Battalion | undefined, bestD = maxDist;
+  for (const o of w.battalions) {
+    if (o.owner === b.owner || isDead(o)) continue;
+    const d = dist(fromX, fromZ, o.x, o.z);
+    if (d < bestD) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
+}
+
+/** Distance from a point to the nearest living soldier of a battalion. */
+function nearestSoldierDist(b: Battalion, x: number, z: number): number {
+  let best = Infinity;
+  for (const s of b.soldiers) if (s.alive) best = Math.min(best, dist(s.x, s.z, x, z));
+  return best;
+}
+
+// ---------------------------------------------------------------------------
+// Spatial hash of living soldiers, rebuilt each tick.
+
+interface Entry {
+  b: Battalion;
+  s: Soldier;
+}
+
+class Grid {
+  private cells = new Map<number, Entry[]>();
+  constructor(w: World) {
+    for (const b of w.battalions) {
+      if (isDead(b)) continue;
+      for (const s of b.soldiers) if (s.alive) this.add({ b, s });
+    }
+  }
+  private key(i: number, j: number) {
+    return j * 4096 + i;
+  }
+  private add(e: Entry) {
+    const k = this.key(Math.floor(e.s.x / 2), Math.floor(e.s.z / 2));
+    let list = this.cells.get(k);
+    if (!list) this.cells.set(k, (list = []));
+    list.push(e);
+  }
+  /** Soldiers within r (r <= 2) of a point, in a deterministic order. */
+  near(x: number, z: number, r: number, out: Entry[] = []): Entry[] {
+    out.length = 0;
+    const i0 = Math.floor(x / 2), j0 = Math.floor(z / 2);
+    for (let dj = -1; dj <= 1; dj++) {
+      for (let di = -1; di <= 1; di++) {
+        const list = this.cells.get(this.key(i0 + di, j0 + dj));
+        if (!list) continue;
+        for (const e of list) if (e.s.alive && dist(e.s.x, e.s.z, x, z) <= r) out.push(e);
+      }
+    }
+    return out;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Per-tick behaviour
+
+/** Decide where the banner is heading this tick. */
+function planBattalion(w: World, b: Battalion) {
+  const u = UNIT_TYPES[b.type];
+  if (isRouting(b)) {
+    b.routTicks--;
+    if (b.routTicks === 0) {
+      b.morale = 40;
+      b.path = [];
+      b.endFacing = b.facing;
+    }
+    return;
+  }
+
+  // Morale recovers out of combat.
+  if (w.tick - b.lastCombatTick > TICK_RATE * 3) b.morale = Math.min(100, b.morale + 2 * DT);
+
+  let target = battalionById(w, b.target);
+  if (target && isDead(target)) {
+    b.target = null;
+    target = undefined;
+    b.path = [];
+  }
+  // Idle battalions engage enemies that come close.
+  if (!target && !b.forced && !isMoving(b)) {
+    const reach = u.range ? u.range + 2 : MELEE_ACQUIRE;
+    const near = nearestEnemy(w, b, reach + 6);
+    if (near && nearestSoldierDist(near, b.x, b.z) < reach) {
+      b.target = near.id;
+      target = near;
+    }
+  }
+  if (!target) return;
+
+  const d = nearestSoldierDist(target, b.x, b.z);
+  const face = Math.atan2(target.z - b.z, target.x - b.x);
+  if (u.range) {
+    // Archers close to range, then hold and shoot.
+    if (d > u.range - 2) {
+      if (w.tick - b.repathTick >= REPATH_TICKS || !b.path.length) {
+        b.path = w.pathfinder.find({ x: b.x, z: b.z }, { x: target.x, z: target.z }) ?? [];
+        b.repathTick = w.tick;
+      }
+    } else {
+      b.path = [];
+      b.endFacing = face;
+    }
+    return;
+  }
+  const contact = (formationDepth(b) + formationDepth(target)) / 2;
+  if (dist(b.x, b.z, target.x, target.z) > ENGAGE_DIST + 4) {
+    if (w.tick - b.repathTick >= REPATH_TICKS || !b.path.length) {
+      b.path = w.pathfinder.find({ x: b.x, z: b.z }, { x: target.x, z: target.z }) ?? [];
+      b.repathTick = w.tick;
+    }
+  } else if (dist(b.x, b.z, target.x, target.z) > contact * 0.6) {
+    // Close in directly.
+    const p = w.pathfinder.nearestPassable({ x: target.x, z: target.z }, 4) ?? { x: target.x, z: target.z };
+    b.path = [p];
+  } else {
+    b.path = [];
+    b.endFacing = face;
+  }
+}
+
+function stepBanner(w: World, b: Battalion) {
+  const u = UNIT_TYPES[b.type];
+  b.px = b.x;
+  b.pz = b.z;
+  if (isDead(b)) return;
+
+  // How far behind are the soldiers? Slow the banner so the formation holds,
+  // unless it is fighting (soldiers have left their slots) or fleeing.
+  const alive = b.soldiers.filter((s) => s.alive);
+  let lag = 0;
+  const engaged = b.target !== null && alive.some((s) => s.foe >= 0);
+  if (!engaged && !isRouting(b)) {
+    alive.forEach((s, i) => {
+      const p = openSlot(w, b, slotPos(b, i, alive.length));
+      lag = Math.max(lag, dist(p.x, p.z, s.x, s.z));
+    });
+  }
+  // Never stop completely, so one stuck soldier can't freeze the battalion.
+  const pace = lag > 6 ? 0.25 : lag > 3 ? 0.5 : lag > 2 ? 0.75 : 1;
+  const routPace = isRouting(b) ? 1.1 : 1;
+
+  const ox = b.x, oz = b.z;
+  if (b.path.length) {
+    const wp = b.path[0];
+    const want = Math.atan2(wp.z - b.z, wp.x - b.x);
+    const diff = angleDiff(b.facing, want);
+    const maxTurn = TURN_RATE * DT * (isRouting(b) ? 3 : 1);
+    b.facing += Math.max(-maxTurn, Math.min(maxTurn, diff));
+    // Wheel on the spot for sharp turns, then march.
+    const turnPace = Math.abs(diff) > 1.2 && !isRouting(b) ? 0.25 : 1;
+    moveToward(b, wp.x, wp.z, u.speed * DT * pace * turnPace * routPace);
+    if (b.x === wp.x && b.z === wp.z) {
+      b.path.shift();
+      if (!b.path.length && b.forced) b.forced = false;
+    }
+    const last = b.trail[b.trail.length - 1];
+    if (dist(last.x, last.z, b.x, b.z) > 1) {
+      b.trail.push({ x: b.x, z: b.z });
+      if (b.trail.length > 80) b.trail.shift();
+    }
+  } else {
+    b.forced = false;
+    const diff = angleDiff(b.facing, b.endFacing);
+    const maxTurn = TURN_RATE * DT;
+    b.facing += Math.max(-maxTurn, Math.min(maxTurn, diff));
+  }
+  const moved = dist(ox, oz, b.x, b.z);
+  b.chargeTicks = moved > u.speed * DT * 0.7 ? b.chargeTicks + 1 : 0;
+}
+
+const scratch: Entry[] = [];
+
+function stepSoldiers(w: World, b: Battalion, grid: Grid) {
+  const u = UNIT_TYPES[b.type];
+  const alive = b.soldiers.filter((s) => s.alive);
+  const target = battalionById(w, b.target);
+  const engaged = !!target && !isRouting(b) && dist(b.x, b.z, target.x, target.z) < ENGAGE_DIST + formationDepth(target);
+  const charging = u.class === 'cavalry' && b.chargeTicks >= CHARGE_TICKS && !isRouting(b);
+  const interval = Math.round(u.attackInterval * TICK_RATE);
+
+  alive.forEach((s, i) => {
+    s.px = s.x;
+    s.pz = s.z;
+    if (s.cooldown > 0) s.cooldown--;
+    if (s.trampleCd > 0) s.trampleCd--;
+    if (s.stun > 0) {
+      s.stun--;
+      return;
+    }
+    const ox = s.x, oz = s.z;
+    let goal: Point | null = null;
+    let speed = u.speed * CATCH_UP;
+
+    // Melee: pick a foe from the target battalion and fight it.
+    if (engaged && target && !u.range) {
+      let foe = s.foe >= 0 ? target.soldiers[s.foe] : undefined;
+      if (!foe || !foe.alive || dist(foe.x, foe.z, s.x, s.z) > FOE_SEARCH) {
+        s.foe = -1;
+        let bestD = FOE_SEARCH;
+        target.soldiers.forEach((o, k) => {
+          if (!o.alive) return;
+          const d = dist(o.x, o.z, s.x, s.z);
+          if (d < bestD) {
+            bestD = d;
+            s.foe = k;
+          }
+        });
+        foe = s.foe >= 0 ? target.soldiers[s.foe] : undefined;
+      }
+      if (foe) {
+        const reach = u.radius + UNIT_TYPES[target.type].radius + u.reach;
+        const d = dist(foe.x, foe.z, s.x, s.z);
+        if (d <= reach) {
+          if (s.cooldown === 0) {
+            const mult = COUNTERS[u.class][UNIT_TYPES[target.type].class];
+            hurt(w, target, foe, u.damage * mult, s.x, s.z);
+            s.cooldown = interval;
+            s.attackTick = w.tick;
+          }
+        } else {
+          // Step up to just inside reach.
+          const k = (d - reach * 0.8) / d;
+          goal = { x: s.x + (foe.x - s.x) * k, z: s.z + (foe.z - s.z) * k };
+        }
+      }
+    }
+
+    // Archers: shoot at the target if it is in range; fight back in melee if touched.
+    if (u.range && target && !isRouting(b) && !isMoving(b)) {
+      const touching = grid.near(s.x, s.z, u.radius + 0.9, scratch).find((e) => e.b.owner !== b.owner);
+      if (touching) {
+        if (s.cooldown === 0) {
+          const mult = COUNTERS[u.class][UNIT_TYPES[touching.b.type].class];
+          hurt(w, touching.b, touching.s, u.damage * mult, s.x, s.z);
+          s.cooldown = interval;
+          s.attackTick = w.tick;
+        }
+      } else if (s.cooldown === 0) {
+        const inRange = target.soldiers.filter((o) => o.alive && dist(o.x, o.z, s.x, s.z) <= u.range!);
+        if (inRange.length) {
+          const o = inRange[w.rng.int(inRange.length)];
+          const d = dist(o.x, o.z, s.x, s.z);
+          // Aim where the target is heading, with some scatter.
+          const lead = d / ARROW_SPEED;
+          const spread = 0.35 + d * 0.025;
+          w.projectiles.push({
+            owner: b.owner,
+            cls: u.class,
+            damage: u.rangedDamage!,
+            x0: s.x,
+            z0: s.z,
+            x1: o.x + (o.x - o.px) * TICK_RATE * lead + w.rng.range(-spread, spread),
+            z1: o.z + (o.z - o.pz) * TICK_RATE * lead + w.rng.range(-spread, spread),
+            tick0: w.tick,
+            tick1: w.tick + Math.max(1, Math.round(lead * TICK_RATE)),
+          });
+          s.cooldown = Math.round(u.rangedInterval! * TICK_RATE) + w.rng.int(8);
+          s.attackTick = w.tick;
+        }
+      }
+    }
+
+    // Otherwise hold formation.
+    if (!goal && !(engaged && s.foe >= 0)) {
+      const slot = slotPos(b, i, alive.length);
+      if (s.route.length) {
+        // Following a private route after getting stuck; drop it once the slot is in sight.
+        if (clearLine(w, s.x, s.z, slot.x, slot.z)) s.route = [];
+        goal = s.route.length ? s.route[0] : soldierTarget(w, b, s, slot);
+      } else {
+        goal = soldierTarget(w, b, s, slot);
+      }
+      if (isRouting(b)) speed *= 1.1;
+    }
+
+    if (goal) {
+      const want = dist(goal.x, goal.z, s.x, s.z);
+      moveToward(s, goal.x, goal.z, speed * DT);
+      collideTerrain(w, s, ox, oz);
+      if (s.route.length && dist(s.route[0].x, s.route[0].z, s.x, s.z) < 0.2) s.route.shift();
+      // Stuck: far from where it wants to be and barely moving. Plan a route.
+      const moved = dist(s.x, s.z, ox, oz);
+      s.stuck = want > 1 && moved < u.speed * DT * 0.2 ? s.stuck + 1 : 0;
+      if (s.stuck > 10) {
+        s.stuck = 0;
+        const slotGoal = openSlot(w, b, slotPos(b, i, alive.length));
+        s.route = w.soldierPaths.find({ x: s.x, z: s.z }, slotGoal) ?? [];
+      }
+    }
+
+    // Charging cavalry tramples anyone in its way, except braced pikes.
+    if (charging) {
+      for (const e of grid.near(s.x, s.z, u.radius + 0.6, scratch)) {
+        if (e.b.owner === b.owner || e.s.trampleCd > 0) continue;
+        const victim = UNIT_TYPES[e.b.type];
+        if (victim.class === 'pike' && !isRouting(e.b)) {
+          // Riding onto a wall of spears.
+          hurt(w, b, s, victim.damage * COUNTERS.pike.cavalry * 1.5, e.s.x, e.s.z);
+          e.s.trampleCd = TICK_RATE;
+          continue;
+        }
+        if (victim.class === 'cavalry') continue;
+        hurt(w, e.b, e.s, u.trample! * COUNTERS.cavalry[victim.class] * 0.6, s.x, s.z);
+        e.b.morale -= 1.2;
+        e.s.trampleCd = TICK_RATE;
+        e.s.stun = 12;
+        // Knock the victim aside.
+        const dx = e.s.x - s.x, dz = e.s.z - s.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const kx = e.s.x, kz = e.s.z;
+        e.s.x += (dx / d) * 1.3;
+        e.s.z += (dz / d) * 1.3;
+        collideTerrain(w, e.s, kx, kz);
+      }
+    }
+  });
+}
+
+function stepProjectiles(w: World, grid: Grid) {
+  const keep: Projectile[] = [];
+  for (const p of w.projectiles) {
+    if (w.tick < p.tick1) {
+      keep.push(p);
+      continue;
+    }
+    // Hit the closest enemy soldier near where the arrow lands.
+    let hit: Entry | undefined, bestD = 0.75;
+    for (const e of grid.near(p.x1, p.z1, 0.75, scratch)) {
+      if (e.b.owner === p.owner) continue;
+      const d = dist(e.s.x, e.s.z, p.x1, p.z1);
+      if (d < bestD) {
+        bestD = d;
+        hit = e;
+      }
+    }
+    if (hit) hurt(w, hit.b, hit.s, p.damage * COUNTERS[p.cls][UNIT_TYPES[hit.b.type].class], p.x0, p.z0);
+  }
+  w.projectiles = keep;
+}
+
+/** Push overlapping soldiers apart. */
+function separate(w: World, grid: Grid) {
   for (const b of w.battalions) {
+    if (isDead(b)) continue;
+    const rs = UNIT_TYPES[b.type].radius;
     for (const s of b.soldiers) {
       if (!s.alive) continue;
-      const i0 = Math.floor(s.x / cell), j0 = Math.floor(s.z / cell);
-      const rs = radius.get(s)!;
-      for (let dj = -1; dj <= 1; dj++) {
-        for (let di = -1; di <= 1; di++) {
-          const list = grid.get(key(i0 + di, j0 + dj));
-          if (!list) continue;
-          for (const o of list) {
-            if (o === s) continue;
-            const dx = s.x - o.x, dz = s.z - o.z;
-            const min = rs + radius.get(o)!;
-            const d2 = dx * dx + dz * dz;
-            if (d2 >= min * min || d2 === 0) continue;
-            const d = Math.sqrt(d2);
-            const push = ((min - d) / d) * 0.25;
-            const ox = s.x, oz = s.z;
-            s.x += dx * push;
-            s.z += dz * push;
-            collideTerrain(w, s, ox, oz);
-          }
-        }
+      for (const e of grid.near(s.x, s.z, rs + 0.7, scratch)) {
+        const o = e.s;
+        if (o === s) continue;
+        const dx = s.x - o.x, dz = s.z - o.z;
+        const min = rs + UNIT_TYPES[e.b.type].radius;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= min * min || d2 === 0) continue;
+        const d = Math.sqrt(d2);
+        const push = ((min - d) / d) * 0.25;
+        const ox = s.x, oz = s.z;
+        s.x += dx * push;
+        s.z += dz * push;
+        collideTerrain(w, s, ox, oz);
       }
     }
   }
@@ -325,13 +746,25 @@ function separate(w: World) {
 export function step(w: World) {
   const cmds = w.pending;
   w.pending = [];
-  for (const c of cmds) if (c.type === 'move') applyMove(w, c);
-  for (const b of w.battalions) stepBattalion(w, b);
-  separate(w);
+  for (const c of cmds) {
+    if (c.type === 'move') applyMove(w, c);
+    else if (c.type === 'attack') applyAttack(w, c);
+    else applyStop(w, c);
+  }
+  for (const b of w.battalions) if (!isDead(b)) planBattalion(w, b);
+  for (const b of w.battalions) stepBanner(w, b);
+  const grid = new Grid(w);
+  // Alternate the update order every tick so no side always strikes first.
+  const order = w.tick % 2 ? [...w.battalions].reverse() : w.battalions;
+  for (const b of order) if (!isDead(b)) stepSoldiers(w, b, grid);
+  stepProjectiles(w, new Grid(w));
+  separate(w, new Grid(w));
+  // Clear away battalions whose last soldier fell long ago.
+  w.battalions = w.battalions.filter((b) => !isDead(b) || w.tick - b.deadTick < CORPSE_TICKS);
   w.tick++;
 }
 
-export const isMoving = (b: Battalion) => b.path.length > 0;
+export const CORPSE_TIME = CORPSE_TICKS;
 
 /** Deterministic fingerprint of the simulation state, for tests and desync checks. */
 export function stateHash(w: World): string {
@@ -342,14 +775,17 @@ export function stateHash(w: World): string {
   };
   mix(w.tick);
   mix(w.rng.state);
+  mix(w.projectiles.length);
   for (const b of w.battalions) {
     mix(b.id);
     mix(b.x);
     mix(b.z);
     mix(b.facing);
+    mix(b.morale);
     for (const s of b.soldiers) {
       mix(s.x);
       mix(s.z);
+      mix(s.hp);
       mix(s.route.length);
     }
   }
