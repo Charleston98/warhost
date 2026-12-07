@@ -4,7 +4,7 @@ A battle-focused real-time strategy game for the browser: battalions instead of 
 
 Unofficial and original: no names, art, music or rules text from any commercial game.
 
-**Status:** Milestone 2 (base and economy). Each side has a fortress; build farms for income and barracks, archery ranges and stables to train battalions. Milestone 1 (combat): Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
+**Status:** Milestone 3 (heroes and spells). Each side has a hero who levels up from kills and unlocks three abilities, and a spellbook paid for with power points earned in battle. Milestone 2 (base and economy): Each side has a fortress; build farms for income and barracks, archery ranges and stables to train battalions. Milestone 1 (combat): Eight battalion types (Humans and Orcs: pikes, swords, archers, cavalry) fight with hard counters, flanking, cavalry charges, morale and routing.
 
 | Class | Beats | Loses to |
 | --- | --- | --- |
@@ -14,6 +14,14 @@ Unofficial and original: no names, art, music or rules text from any commercial 
 | Cavalry | Archers, swords | Pikes |
 
 Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced pikes. A battalion that loses too many soldiers routs: it flees, ignores orders and takes extra damage until it rallies.
+
+## Heroes and spells
+
+- **Aldric, Captain of the Guard** (Humans) and **Gorrak the Warchief** (Orcs) start on the field and can be retrained at the fortress (one at a time). Heroes never rout.
+- Heroes gain experience from kills: levels 2–5 add 12% health and damage each. Abilities unlock at levels 1, 3 and 5 (keys **1**, **2**, **3** with the hero selected):
+  - Aldric: **Rally** (morale and +25% damage nearby), **Cleave** (hits everyone in reach), **Hold the Line** (half damage, no routing).
+  - Gorrak: **War Cry** (enemies lose morale, orcs hit harder), **Brutal Sweep**, **Frenzy** (orcs attack 60% faster).
+- Every enemy soldier killed earns **power points**. Spend them in the spellbook (bottom left): heal, a storm of arrows, a rally that stops routing (Humans) or terror that breaks enemies (Orcs), and a summoned battalion of knights or warg riders. Click a spell, then click where it should land.
 
 ## Base building
 
@@ -33,6 +41,7 @@ Hits from behind do 50% more damage. Charging cavalry tramples anyone but braced
 | Q / E or middle-drag | Rotate |
 | Mouse wheel | Zoom |
 | H | Halt |
+| 1 2 3 | Hero abilities (hero selected) |
 | Space | Centre on selection, or jump to your fortress |
 
 The **Orcs** button in the top-left corner switches the orcs between holding their ground and attacking. **Reset battle** starts again.

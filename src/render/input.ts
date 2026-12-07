@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { heightAt } from '../sim/map';
 import { BUILDING_TYPES, insideFootprint, isDestroyed, placementProblem, type Building, type BuildingTypeId, type PlacementProblem } from '../sim/buildings';
+import { UNIT_TYPES } from '../sim/units';
 import { isDead, issue, type Battalion, type World } from '../sim/world';
 
 const PROBLEM_TEXT: Record<Exclude<PlacementProblem, null>, string> = {
@@ -32,6 +33,9 @@ export class Input {
   hoveredBuilding: number | null = null;
   /** Building type being placed, if any. */
   placing: BuildingTypeId | null = null;
+  /** Spell being aimed, if any. */
+  casting: { id: string; radius: number } | null = null;
+  onAim: (x: number | null, z: number, radius: number) => void = () => {};
   onGhost: (type: BuildingTypeId | null, x: number, z: number, ok: boolean) => void = () => {};
   onNotice: (text: string) => void = () => {};
   private ray = new THREE.Raycaster();
@@ -67,8 +71,14 @@ export class Input {
         e.preventDefault();
         this.selectAll();
       }
+      // 1-3: the selected hero's abilities.
+      if (['1', '2', '3'].includes(e.key) && !e.metaKey && !e.ctrlKey) {
+        const hero = this.world.battalions.find((b) => this.selected.has(b.id) && UNIT_TYPES[b.type].class === 'hero');
+        if (hero) issue(this.world, { type: 'ability', owner: this.player, battalion: hero.id, index: Number(e.key) - 1 });
+      }
       if (e.key === 'Escape') {
-        if (this.placing) this.startPlacing(null);
+        if (this.casting) this.startCasting(null);
+        else if (this.placing) this.startPlacing(null);
         else {
           this.selectedBuilding = null;
           this.setSelection([]);
@@ -140,8 +150,16 @@ export class Input {
 
   /** Start (or with null, stop) placing a building. */
   startPlacing(type: BuildingTypeId | null) {
+    if (type) this.startCasting(null);
     this.placing = type;
     if (!type) this.onGhost(null, 0, 0, false);
+  }
+
+  /** Start (or with null, stop) aiming a spell. */
+  startCasting(spell: { id: string; radius: number } | null) {
+    if (spell) this.startPlacing(null);
+    this.casting = spell;
+    if (!spell) this.onAim(null, 0, 0);
   }
 
   setSelection(ids: number[], add = false) {
@@ -163,6 +181,17 @@ export class Input {
   }
 
   private down(e: MouseEvent) {
+    if (this.casting) {
+      if (e.button === 2) this.startCasting(null);
+      if (e.button === 0) {
+        const g = this.groundAt(e.clientX, e.clientY);
+        if (g) {
+          issue(this.world, { type: 'spell', owner: this.player, spell: this.casting.id, x: g.x, z: g.z });
+          this.startCasting(null);
+        }
+      }
+      return;
+    }
     if (this.placing) {
       if (e.button === 2) this.startPlacing(null);
       if (e.button === 0) this.place(e.clientX, e.clientY, e.shiftKey);
@@ -209,6 +238,10 @@ export class Input {
       this.hoveredBuilding = bld?.id ?? null;
       const hostile = (under && under.owner !== this.player) || (bld && bld.owner !== this.player);
       this.dom.style.cursor = hostile && this.selected.size ? 'crosshair' : 'default';
+      if (this.casting) {
+        const g = this.groundAt(e.clientX, e.clientY);
+        if (g) this.onAim(g.x, g.z, this.casting.radius);
+      }
       if (this.placing) {
         const g = this.groundAt(e.clientX, e.clientY);
         if (g) this.onGhost(this.placing, g.x, g.z, placementProblem(this.world, this.player, this.placing, g.x, g.z) === null);

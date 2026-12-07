@@ -6,15 +6,15 @@ export const FACTIONS: Record<number, {
   fortress: BuildingTypeId;
   resource: BuildingTypeId;
   barracks: BuildingTypeId;
-  army: { pike: UnitTypeId; sword: UnitTypeId; archer: UnitTypeId; cav: UnitTypeId };
+  army: { pike: UnitTypeId; sword: UnitTypeId; archer: UnitTypeId; cav: UnitTypeId; hero: UnitTypeId };
 }> = {
   0: {
     fortress: 'human_fortress', resource: 'human_farm', barracks: 'human_barracks',
-    army: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights' },
+    army: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights', hero: 'human_captain' },
   },
   1: {
     fortress: 'orc_fortress', resource: 'orc_slaughterhouse', barracks: 'orc_pit',
-    army: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs' },
+    army: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs', hero: 'orc_warchief' },
   },
 };
 
@@ -45,6 +45,8 @@ export function deployArmy(w: World, owner: number, at: { x: number; z: number }
     place(a.cav, fwd - 4, side - 21);
     place(a.cav, fwd - 4, side + 21);
   }
+  // The hero stands behind the front line.
+  place(a.hero, -3, 0);
 }
 
 /**

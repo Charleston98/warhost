@@ -86,7 +86,45 @@ const warg = () => [
   colored(new THREE.ConeGeometry(0.1, 0.6, 4).rotateZ(Math.PI / 2 + 0.4).translate(-0.85, 1.0, 0), '#4b4741'),
 ];
 
+/** Scale a model about its feet. */
+const big = (m: Model, k: number): Model => ({ fixed: m.fixed.scale(k, k, k), team: m.team.scale(k, k, k) });
+const cape = (y = 0) => plain(new THREE.BoxGeometry(0.08, 0.9, 0.6).rotateZ(0.12).translate(-0.24, 0.85 + y, 0));
+
 const MODELS: Record<UnitTypeId, () => Model> = {
+  human_captain: () =>
+    big(
+      {
+        fixed: merge([
+          legs('#3a3530'),
+          colored(new THREE.BoxGeometry(0.4, 0.6, 0.5).translate(0, 0.88, 0), '#b9bec6'), // plate armour
+          humanHead(),
+          colored(new THREE.CylinderGeometry(0.2, 0.21, 0.24, 7).translate(0, 1.4, 0), '#d8dde3'), // great helm
+          colored(new THREE.BoxGeometry(0.05, 0.28, 0.05).translate(0, 1.62, 0), '#e8c877'), // crest
+          colored(new THREE.BoxGeometry(0.07, 1.05, 0.05).rotateZ(-0.5).translate(0.48, 1.15, 0.28), '#e4e7ea'), // longsword
+          colored(new THREE.BoxGeometry(0.08, 0.08, 0.32).translate(0.24, 0.72, 0.28), '#e8c877'),
+        ]),
+        team: merge([cape(), plain(new THREE.BoxGeometry(0.08, 0.62, 0.5).translate(0.24, 0.9, -0.28))]),
+      },
+      1.35,
+    ),
+  orc_warchief: () =>
+    big(
+      {
+        fixed: merge([
+          legs('#2e2118'),
+          colored(new THREE.BoxGeometry(0.5, 0.62, 0.62).translate(0, 0.88, 0), '#3d2b1d'),
+          ...orcHead(),
+          colored(new THREE.ConeGeometry(0.06, 0.32, 4).rotateZ(0.6).translate(0.02, 1.58, 0.2), '#e8e0c0'), // horns
+          colored(new THREE.ConeGeometry(0.06, 0.32, 4).rotateZ(0.6).translate(0.02, 1.58, -0.2), '#e8e0c0'),
+          colored(new THREE.CylinderGeometry(0.05, 0.05, 1.5, 4).rotateZ(0.35).translate(0.35, 1.05, 0.34), '#4a3524'),
+          colored(new THREE.BoxGeometry(0.1, 0.5, 0.42).translate(0.62, 1.66, 0.34), '#6d6d72'), // great axe
+          colored(new THREE.BoxGeometry(0.62, 0.14, 0.7).translate(0, 1.2, 0), '#6b665d'), // pauldrons
+        ]),
+        team: merge([cape(0.05), orcBand(-0.25)]),
+      },
+      1.4,
+    ),
+
   human_spearmen: () => ({
     fixed: merge([legs('#4a4038'), humanHead(), helmet(), ...spear()]),
     team: merge([tabard(), shield()]),

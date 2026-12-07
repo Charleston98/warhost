@@ -9,7 +9,8 @@ import { aliveCount, battalionById, CORPSE_TIME, createWorld, flankMultiplier, i
 import { duel } from './battle';
 import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
 import { fortressOf, fortressSpot, setupSkirmish } from '../src/sim/scenario';
-import { addBuilding, buildingById, STARTING_RESOURCES } from '../src/sim/world';
+import { addBuilding, buildingById, hpFraction, STARTING_RESOURCES } from '../src/sim/world';
+import { ABILITIES, abilityState, grantXp, LEVEL_XP, maxHp, spellsFor, spellState } from '../src/sim/heroes';
 
 let failures = 0;
 let checks = 0;
@@ -168,7 +169,7 @@ section('Combat rules');
   const w = createWorld(1, 128, { flat: true });
   const friend = spawnBattalion(w, 0, 'human_swordsmen', 60, 64);
   for (const s of friend.soldiers) {
-    w.projectiles.push({ owner: 0, cls: 'archer', damage: 50, x0: 40, z0: 64, x1: s.x, z1: s.z, tick0: 0, tick1: 1 });
+    w.projectiles.push({ owner: 0, from: -1, cls: 'archer', damage: 50, x0: 40, z0: 64, x1: s.x, z1: s.z, tick0: 0, tick1: 1 });
   }
   step(w);
   step(w);
@@ -424,6 +425,171 @@ section('Sieges: battalions can tear down buildings');
 }
 
 // ---------------------------------------------------------------------------
+section('Heroes: training, levels and abilities');
+{
+  const w = createWorld(1, 128, { flat: true });
+  const fort = addBuilding(w, 0, 'human_fortress', 20, 64);
+  w.players[0].resources = 5000;
+  issue(w, { type: 'train', owner: 0, building: fort.id, unit: 'human_captain' });
+  issue(w, { type: 'train', owner: 0, building: fort.id, unit: 'human_captain' }); // only one at a time
+  step(w);
+  check('the fortress trains the hero, once', fort.queue.length === 1 && Math.round(w.players[0].resources) === 5000 - 1200 + 0);
+  for (let k = 0; k < TICK_RATE * 30; k++) step(w);
+  const hero = w.battalions.find((b) => b.type === 'human_captain')!;
+  check('the hero arrives', !!hero && hero.level === 1);
+  issue(w, { type: 'train', owner: 0, building: fort.id, unit: 'human_captain' });
+  step(w);
+  check("can't train a second hero while the first lives", fort.queue.length === 0);
+  check('only the first ability is unlocked at level 1', abilityState(w, hero, 0) === 'ready' && abilityState(w, hero, 1) === 'locked' && abilityState(w, hero, 2) === 'locked');
+
+  const hp1 = maxHp(hero);
+  grantXp(hero, LEVEL_XP[2]);
+  check('experience raises level', hero.level === 3);
+  check('levels raise health', maxHp(hero) > hp1 * 1.2 && Math.abs(hero.soldiers[0].hp - maxHp(hero)) < 0.01);
+  check('level 3 unlocks the second ability', abilityState(w, hero, 1) === 'ready' && abilityState(w, hero, 2) === 'locked');
+}
+{
+  // Heroes earn experience by killing.
+  const w = createWorld(1, 128, { flat: true });
+  const hero = spawnBattalion(w, 0, 'orc_warchief', 50, 64, 0);
+  const prey = spawnBattalion(w, 1, 'human_archers', 58, 64, Math.PI);
+  issue(w, { type: 'attack', owner: 0, battalions: [hero.id], target: prey.id });
+  for (let k = 0; k < TICK_RATE * 20 && !isDead(prey) && !isRouting(prey); k++) step(w);
+  check('a hero gains experience from kills', hero.xp > 0 && hero.level >= 1, `xp ${hero.xp.toFixed(0)}`);
+  check('kills earn power points', w.players[0].power > 0, `power ${w.players[0].power.toFixed(1)}`);
+}
+{
+  // Rally restores morale and boosts damage; cooldown applies.
+  const w = createWorld(1, 128, { flat: true });
+  const hero = spawnBattalion(w, 0, 'human_captain', 50, 64, 0);
+  const friend = spawnBattalion(w, 0, 'human_swordsmen', 52, 70, 0);
+  const far = spawnBattalion(w, 0, 'human_swordsmen', 100, 100, 0);
+  friend.morale = far.morale = 30;
+  issue(w, { type: 'ability', owner: 0, battalion: hero.id, index: 0 });
+  step(w);
+  check('rally lifts nearby morale', friend.morale >= 79 && far.morale < 40, `${friend.morale.toFixed(0)} / ${far.morale.toFixed(0)}`);
+  check('rally boosts nearby damage', !!friend.buffs.damage && !far.buffs.damage);
+  check('abilities go on cooldown', abilityState(w, hero, 0) === 'cooldown');
+  friend.morale = 30;
+  issue(w, { type: 'ability', owner: 0, battalion: hero.id, index: 0 });
+  step(w);
+  check('a used ability does nothing until ready', friend.morale < 40);
+  for (let k = 0; k < TICK_RATE * ABILITIES.rally.cooldown; k++) step(w);
+  check('then it is ready again', abilityState(w, hero, 0) === 'ready');
+  issue(w, { type: 'ability', owner: 1, battalion: hero.id, index: 0 });
+  step(w);
+  check("players can't use enemy heroes' abilities", abilityState(w, hero, 0) === 'ready');
+}
+{
+  // Cleave hurts enemies within reach, not friends or enemies further away.
+  const w = createWorld(1, 128, { flat: true });
+  const hero = spawnBattalion(w, 0, 'human_captain', 50, 64, 0);
+  grantXp(hero, LEVEL_XP[2]);
+  const foe = spawnBattalion(w, 1, 'orc_warriors', 53, 64, Math.PI);
+  const friend = spawnBattalion(w, 0, 'human_swordsmen', 47, 64, 0);
+  // Freeze everyone for the tick the blow lands, so we can compare distances.
+  step(w);
+  const before = foe.soldiers.map((s) => ({ hp: s.hp, x: s.x, z: s.z }));
+  const me = { x: hero.soldiers[0].x, z: hero.soldiers[0].z };
+  issue(w, { type: 'ability', owner: 0, battalion: hero.id, index: 1 });
+  step(w);
+  const r = ABILITIES.cleave.radius;
+  const wasNear = (i: number) => Math.hypot(before[i].x - me.x, before[i].z - me.z);
+  const hit = foe.soldiers.map((s, i) => (s.hp < before[i].hp - 50 ? i : -1)).filter((i) => i >= 0);
+  check('cleave hits enemies within reach', hit.length >= 3 && hit.every((i) => wasNear(i) < r + 0.8), `${hit.length} hit`);
+  check('cleave spares enemies out of reach', foe.soldiers.every((s, i) => s.hp >= before[i].hp - 50 || wasNear(i) < r + 0.8));
+  check('cleave spares friends', friend.soldiers.every((s) => s.hp === UNIT_TYPES.human_swordsmen.hp));
+}
+{
+  // Hold the Line halves damage and stops a rout; War Cry shakes enemies.
+  const w = createWorld(1, 128, { flat: true });
+  const hero = spawnBattalion(w, 0, 'human_captain', 50, 64, 0);
+  grantXp(hero, LEVEL_XP[4]);
+  const guarded = spawnBattalion(w, 0, 'human_spearmen', 54, 64, 0);
+  issue(w, { type: 'ability', owner: 0, battalion: hero.id, index: 2 });
+  step(w);
+  const s0 = guarded.soldiers[0], hp0 = s0.hp;
+  // From the front, so no flank bonus.
+  w.projectiles.push({ owner: 1, from: -1, cls: 'magic', damage: 20, x0: s0.x + 10, z0: s0.z, x1: s0.x, z1: s0.z, tick0: w.tick, tick1: w.tick + 1 });
+  step(w);
+  step(w);
+  check('hold the line halves damage', Math.abs(hp0 - s0.hp - 10) < 0.01, `${(hp0 - s0.hp).toFixed(1)}`);
+  guarded.morale = 5;
+  s0.hp = 1;
+  w.projectiles.push({ owner: 1, from: -1, cls: 'magic', damage: 100, x0: s0.x - 10, z0: s0.z, x1: s0.x, z1: s0.z, tick0: w.tick, tick1: w.tick + 1 });
+  step(w);
+  step(w);
+  check('guarded battalions do not rout', !isRouting(guarded));
+
+  const orc = spawnBattalion(w, 1, 'orc_warchief', 80, 64, Math.PI);
+  const shaken = spawnBattalion(w, 0, 'human_swordsmen', 84, 64, 0);
+  issue(w, { type: 'ability', owner: 1, battalion: orc.id, index: 0 });
+  step(w);
+  check('war cry shakes nearby enemies', shaken.morale <= 61, `${shaken.morale.toFixed(0)}`);
+  check('heroes never rout', (() => { orc.morale = -50; step(w); return !isRouting(orc); })());
+}
+
+section('Spellbook: power points, costs and effects');
+{
+  const w = createWorld(1, 128, { flat: true });
+  const [heal, volley, inspire, summon] = spellsFor(w, 0);
+  const mine = spawnBattalion(w, 0, 'human_swordsmen', 50, 64, 0);
+  const theirs = spawnBattalion(w, 1, 'orc_warriors', 70, 64, Math.PI);
+  check('spells need power points', spellState(w, 0, heal) === 'cost');
+  issue(w, { type: 'spell', owner: 0, spell: 'heal', x: 50, z: 64 });
+  step(w);
+  check('casting without points does nothing', w.players[0].power === 0 && !w.effects.length);
+
+  w.players[0].power = 100;
+  for (const s of mine.soldiers) s.hp = 10;
+  for (const s of theirs.soldiers) s.hp = 10;
+  issue(w, { type: 'spell', owner: 0, spell: 'heal', x: 50, z: 64 });
+  step(w);
+  check('heal restores your soldiers', mine.soldiers.every((s) => s.hp > 50));
+  check('heal leaves enemies alone', theirs.soldiers.every((s) => s.hp === 10));
+  check('spells cost power points', w.players[0].power === 100 - heal.cost);
+  check('spells go on cooldown', spellState(w, 0, heal) === 'cooldown');
+
+  for (const s of mine.soldiers) s.hp = UNIT_TYPES.human_swordsmen.hp;
+  for (const s of theirs.soldiers) s.hp = UNIT_TYPES.orc_warriors.hp;
+  issue(w, { type: 'spell', owner: 0, spell: 'volley', x: 70, z: 64 });
+  for (let k = 0; k < TICK_RATE * 4; k++) step(w);
+  check('arrow storm hurts enemies badly', hpFraction(theirs) < 0.7, `${hpFraction(theirs).toFixed(2)}`);
+  {
+    // Rain it on your own men: nobody is hurt.
+    const w2 = createWorld(1, 128, { flat: true });
+    const own = spawnBattalion(w2, 0, 'human_archers', 60, 64, 0);
+    w2.players[0].power = 50;
+    issue(w2, { type: 'spell', owner: 0, spell: 'volley', x: 60, z: 64 });
+    for (let k = 0; k < TICK_RATE * 4; k++) step(w2);
+    check('arrow storm spares friends', own.soldiers.every((s) => s.hp === UNIT_TYPES.human_archers.hp));
+  }
+
+  mine.morale = 20;
+  issue(w, { type: 'spell', owner: 0, spell: 'inspire', x: 50, z: 64 });
+  step(w);
+  check('banners high fully rallies', mine.morale === 100 && !!mine.buffs.steadfast);
+
+  const count = w.battalions.length;
+  issue(w, { type: 'spell', owner: 0, spell: 'summon', x: 40, z: 40 });
+  step(w);
+  const knights = w.battalions.slice(count);
+  check('summoning brings a battalion', knights.length === 1 && knights[0].type === summon.unit && knights[0].owner === 0);
+  check('volley and inspire were on separate cooldowns', spellState(w, 0, volley) === 'cooldown' && spellState(w, 0, inspire) === 'cooldown');
+}
+{
+  const w = createWorld(1, 128, { flat: true });
+  const victims = spawnBattalion(w, 0, 'human_swordsmen', 50, 64, 0);
+  victims.morale = 60;
+  w.players[1].power = 50;
+  issue(w, { type: 'spell', owner: 1, spell: 'terror', x: 50, z: 64 });
+  step(w);
+  step(w);
+  check('terror breaks shaken enemies', isRouting(victims));
+  check('each faction has its own spellbook', spellsFor(w, 1).some((s) => s.id === 'terror') && !spellsFor(w, 0).some((s) => s.id === 'terror'));
+}
+
+// ---------------------------------------------------------------------------
 section('Determinism: the same commands give the same state');
 for (let seed = 1; seed <= 10; seed++) {
   const run = () => {
@@ -440,6 +606,11 @@ for (let seed = 1; seed <= 10; seed++) {
         const rax = addBuilding(w, 0, 'human_barracks', 30, 40);
         for (let k = 0; k < 3; k++) issue(w, { type: 'train', owner: 0, building: rax.id, unit: 'human_archers' });
         issue(w, { type: 'build', owner: 0, building: 'human_farm', x: 28, z: 84 });
+        w.players[0].power = w.players[1].power = 100;
+      }
+      if (t === 300) {
+        issue(w, { type: 'spell', owner: 0, spell: 'volley', x: w.battalions[1].x, z: w.battalions[1].z });
+        issue(w, { type: 'spell', owner: 1, spell: 'terror', x: w.battalions[0].x, z: w.battalions[0].z });
       }
       if (t % 60 === 0) {
         const p = randomOpen(w, r);

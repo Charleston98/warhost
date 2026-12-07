@@ -154,24 +154,27 @@ export class ArmyView {
       });
       counts.set(b.type, n);
       if (isDead(b)) continue;
+      const hero = u.class === 'hero';
 
-      // Banner. A routing battalion's flag turns white.
+      // Banner (not for heroes). A routing battalion's flag turns white.
       const bx = b.px + (b.x - b.px) * alpha, bz = b.pz + (b.z - b.pz) * alpha;
       const by = heightAt(w.map, bx, bz) + (u.class === 'cavalry' ? 0.8 : 0);
       this.p.set(bx, by, bz);
       this.q.setFromAxisAngle(this.up, -b.facing + Math.sin(time * 2 + b.id) * 0.15);
-      this.m.compose(this.p, this.q, this.s);
-      this.poles.setMatrixAt(banners, this.m);
-      this.flags.setMatrixAt(banners, this.m);
-      this.flags.setColorAt(banners, isRouting(b) ? this.c.set('#f2efe6') : team);
-      banners++;
+      if (!hero) {
+        this.m.compose(this.p, this.q, this.s);
+        this.poles.setMatrixAt(banners, this.m);
+        this.flags.setMatrixAt(banners, this.m);
+        this.flags.setColorAt(banners, isRouting(b) ? this.c.set('#f2efe6') : team);
+        banners++;
+      }
 
       // Health and morale bars for selected battalions and the one under the cursor.
       const hp = hpFraction(b);
       const show = selected.has(b.id) || hovered === b.id;
       if (show) {
         const width = 2.6;
-        const origin = new THREE.Vector3(bx, by + 3.7, bz).addScaledVector(camRight, -width / 2);
+        const origin = new THREE.Vector3(bx, by + (hero ? 2.9 : 3.7), bz).addScaledVector(camRight, -width / 2);
         this.q.copy(camera.quaternion);
         this.m.compose(origin, this.q, this.s.set(width, 0.34, 1));
         this.barBack.setMatrixAt(bars, this.m);
@@ -189,6 +192,7 @@ export class ArmyView {
     // Arrows fly in an arc from bow to landing point.
     let arrows = 0;
     for (const a of w.projectiles) {
+      if (now < a.tick0) continue; // not loosed yet (spell volleys are staggered)
       const span = a.tick1 - a.tick0;
       const t = Math.min(1, Math.max(0, (now - a.tick0) / span));
       const len = Math.hypot(a.x1 - a.x0, a.z1 - a.z0);

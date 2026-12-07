@@ -63,6 +63,11 @@ export interface Building {
 
 export interface Player {
   resources: number;
+  /** Spellbook currency, earned from kills. */
+  power: number;
+  faction: 'humans' | 'orcs';
+  /** Tick each spell is ready again. */
+  spellReady: Record<string, number>;
 }
 
 export const isComplete = (b: Building) => b.progress >= 1;
@@ -211,5 +216,14 @@ export function destroyBuilding(w: World, b: Building) {
 
 /** Trainable here, by this owner, right now? */
 export function canTrain(w: World, b: Building, unit: UnitTypeId): boolean {
+  if (UNIT_TYPES[unit].class === 'hero' && heroBusy(w, b.owner, unit)) return false;
   return isComplete(b) && !isDestroyed(b) && BUILDING_TYPES[b.type].trains.includes(unit) && b.queue.length < MAX_QUEUE && w.players[b.owner].resources >= UNIT_TYPES[unit].cost;
+}
+
+/** Each hero can only be on the field (or in training) once. */
+export function heroBusy(w: World, owner: number, unit: UnitTypeId): boolean {
+  return (
+    w.battalions.some((x) => x.owner === owner && x.type === unit && x.deadTick < 0) ||
+    w.buildings.some((x) => x.owner === owner && !isDestroyed(x) && x.queue.some((q) => q.unit === unit))
+  );
 }

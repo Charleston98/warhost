@@ -31,3 +31,23 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #9cc3d9; fon
 #panel .queue .item i { position: absolute; left: 0; bottom: 0; height: 3px; background: #e8c877; }
 #panel .queue .item:hover { border-color: #ff8a73; }
 #notice { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); color: #f4efe3; background: rgba(28, 24, 18, 0.8); border-radius: 6px; padding: 6px 14px; font-size: 13px; opacity: 0; transition: opacity 0.3s; pointer-events: none; }
+#spellbook { position: fixed; left: 12px; bottom: 44px; width: 250px; color: #f4efe3; background: rgba(28, 24, 18, 0.85); border: 1px solid rgba(214, 186, 120, 0.55); border-radius: 8px; padding: 10px 12px; font-size: 12px; }
+#spellbook .hero-btn { width: 100%; font: inherit; font-weight: 700; text-align: left; color: #e8c877; background: #3a2f1e; border: 1px solid rgba(214, 186, 120, 0.6); border-radius: 5px; padding: 6px 9px; cursor: pointer; margin-bottom: 8px; }
+#spellbook .hero-btn span { float: right; font-weight: 400; color: #d7ceb8; }
+#spellbook .no-hero { color: #a3977c; margin-bottom: 8px; }
+#spellbook .power { margin-bottom: 6px; color: #d7ceb8; }
+#spellbook .power b { color: #c9a8ff; font-size: 15px; }
+#spellbook .spells { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
+#spellbook .spells button, #hero-panel button { font: inherit; text-align: left; color: #f4efe3; background: #3b2f4a; border: 1px solid rgba(201, 168, 255, 0.5); border-radius: 5px; padding: 5px 8px; cursor: pointer; display: flex; flex-direction: column; }
+#spellbook .spells button span, #hero-panel button span { font-size: 11px; color: #c9a8ff; }
+#spellbook .spells button:hover:not([disabled]), #hero-panel button:hover:not([disabled]) { background: #4b3c5e; }
+#spellbook button[disabled], #hero-panel button[disabled] { opacity: 0.45; cursor: not-allowed; }
+#spellbook .spells button.aiming { outline: 2px solid #e8c877; }
+#hero-panel { position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%); display: none; min-width: 380px; color: #f4efe3; background: rgba(28, 24, 18, 0.88); border: 1px solid rgba(214, 186, 120, 0.55); border-radius: 8px; padding: 10px 14px; font-size: 13px; }
+#hero-panel .head { display: flex; gap: 8px; align-items: baseline; }
+#hero-panel .head b { color: #e8c877; font-size: 15px; }
+#hero-panel .hp { margin-left: auto; color: #b9ad92; font-size: 12px; }
+#hero-panel .xp { height: 5px; background: #2f271a; border-radius: 3px; margin: 7px 0 8px; overflow: hidden; }
+#hero-panel .xp i { display: block; height: 100%; background: #c9a8ff; }
+#hero-panel .buttons { display: flex; gap: 6px; }
+#hero-panel button { min-width: 112px; }

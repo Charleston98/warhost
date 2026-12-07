@@ -1,6 +1,6 @@
 import data from '../data/units.json';
 
-export type UnitClass = 'infantry' | 'pike' | 'archer' | 'cavalry';
+export type UnitClass = 'infantry' | 'pike' | 'archer' | 'cavalry' | 'hero';
 
 export interface UnitType {
   faction: string;
@@ -33,6 +33,8 @@ export interface UnitType {
   cost: number;
   /** Seconds to train a battalion. */
   trainTime: number;
+  /** Heroes only: ability ids, unlocked at increasing levels. */
+  abilities?: string[];
 }
 
 export type UnitTypeId = keyof typeof data;
@@ -44,11 +46,17 @@ export const UNIT_TYPES = data as Record<UnitTypeId, UnitType>;
  * foot soldiers, swords beat pikes.
  */
 export const COUNTERS: Record<UnitClass, Record<UnitClass, number>> = {
-  pike: { infantry: 0.8, pike: 1, archer: 1, cavalry: 3.5 },
-  infantry: { infantry: 1, pike: 2, archer: 1.5, cavalry: 0.6 },
-  archer: { infantry: 1.9, pike: 1.9, archer: 1, cavalry: 0.4 },
-  cavalry: { infantry: 1.2, pike: 0.4, archer: 2.5, cavalry: 1 },
+  pike: { infantry: 0.8, pike: 1, archer: 1, cavalry: 3.5, hero: 0.8 },
+  infantry: { infantry: 1, pike: 2, archer: 1.5, cavalry: 0.6, hero: 0.8 },
+  archer: { infantry: 1.9, pike: 1.9, archer: 1, cavalry: 0.4, hero: 0.5 },
+  cavalry: { infantry: 1.2, pike: 0.4, archer: 2.5, cavalry: 1, hero: 0.8 },
+  hero: { infantry: 1.2, pike: 1.2, archer: 1.5, cavalry: 1, hero: 1 },
 };
 
+/** Damage multiplier for an attacker class (or magic) against a target class. */
+export function counter(attacker: UnitClass | 'magic', target: UnitClass): number {
+  return attacker === 'magic' ? 1 : COUNTERS[attacker][target];
+}
+
 /** Damage multiplier against buildings. Foot soldiers tear buildings down; arrows barely scratch them. */
-export const VS_BUILDING: Record<UnitClass, number> = { infantry: 1, pike: 0.6, archer: 0.1, cavalry: 0.5 };
+export const VS_BUILDING: Record<UnitClass | 'magic', number> = { infantry: 1, pike: 0.6, archer: 0.1, cavalry: 0.5, hero: 1.5, magic: 0.2 };

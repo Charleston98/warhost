@@ -9,6 +9,8 @@ import { runBattleAi } from './sim/ai';
 import { BUILDING_TYPES } from './sim/buildings';
 import { fortressOf, setupSkirmish } from './sim/scenario';
 import { CommandPanel } from './ui/panel';
+import { Spellbook } from './ui/spellbook';
+import { EffectsView } from './render/effects';
 import { UNIT_TYPES } from './sim/units';
 import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, step, type Battalion } from './sim/world';
 
@@ -48,7 +50,8 @@ const terrain = buildTerrain(world.map);
 scene.add(terrain, buildProps(world.map));
 const army = new ArmyView();
 const buildingView = new BuildingView();
-scene.add(army.group, buildingView.group);
+const effects = new EffectsView();
+scene.add(army.group, buildingView.group, effects.group);
 
 const rts = new RtsCamera(world.map, canvas);
 rts.lookAt(west.x + 6, west.z);
@@ -85,6 +88,12 @@ input.onChange = updateSelection;
 const panel = new CommandPanel(world, PLAYER, input);
 input.onGhost = (type, x, z, ok) => buildingView.showGhost(world, type, x, z, ok);
 input.onNotice = (text) => panel.say(text);
+const spellbook = new Spellbook(world, PLAYER, input);
+spellbook.onFocusHero = (hero) => {
+  input.setSelection([hero.id]);
+  rts.lookAt(hero.x, hero.z);
+};
+input.onAim = (x, z, r) => effects.showAim(x === null ? null : world, x ?? 0, z, r);
 const aiBtn = document.getElementById('ai') as HTMLButtonElement;
 const syncAiBtn = () => (aiBtn.textContent = orcsAttack ? 'Orcs: attacking' : 'Orcs: holding');
 aiBtn.addEventListener('click', () => {
@@ -141,6 +150,8 @@ function frame(now: number) {
   army.update(world, acc / DT, input.selected, now / 1000, rts.camera, input.hovered);
   buildingView.update(world, acc / DT, input.selectedBuilding, input.hoveredBuilding, rts.camera);
   panel.update();
+  effects.update(world, acc / DT);
+  spellbook.update();
   renderer.render(scene, rts.camera);
 
   frames++;

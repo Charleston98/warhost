@@ -5,7 +5,8 @@ import {
   BUILDING_TYPES, canTrain, destroyBuilding, doorPoint, footprint, incomeOf, insideFootprint, isComplete, isDestroyed,
   MAX_QUEUE, nearestOnBuilding, placeBuilding, placementProblem, type Building, type BuildingTypeId, type Player,
 } from './buildings';
-import { COUNTERS, UNIT_TYPES, VS_BUILDING, type UnitClass, type UnitTypeId } from './units';
+import { counter, UNIT_TYPES, VS_BUILDING, type UnitClass, type UnitTypeId } from './units';
+import { castSpell, damageMultiplier, defenseMultiplier, grantXp, hasteMultiplier, isSteadfast, maxHp, useAbility, type Buffs, type Effect } from './heroes';
 
 /** Simulation ticks per second. The sim always advances in whole ticks. */
 export const TICK_RATE = 20;
@@ -90,11 +91,19 @@ export interface Battalion {
   sideSlot: number;
   /** The target the side was chosen for. */
   sideTarget: number;
+  /** Heroes: experience and level (1-5). Everyone: temporary effects from abilities and spells. */
+  xp: number;
+  level: number;
+  buffs: Buffs;
+  /** Heroes: tick each ability is ready again. */
+  abilityReady: number[];
 }
 
 export interface Projectile {
   owner: number;
-  cls: UnitClass;
+  /** Battalion that fired it (for kill credit), or -1 for spells. */
+  from: number;
+  cls: UnitClass | 'magic';
   damage: number;
   x0: number;
   z0: number;
@@ -119,7 +128,9 @@ export type Command =
   | { type: 'build'; owner: number; building: BuildingTypeId; x: number; z: number }
   | { type: 'train'; owner: number; building: number; unit: UnitTypeId }
   | { type: 'cancel'; owner: number; building: number; index: number }
-  | { type: 'rally'; owner: number; building: number; x: number; z: number };
+  | { type: 'rally'; owner: number; building: number; x: number; z: number }
+  | { type: 'ability'; owner: number; battalion: number; index: number }
+  | { type: 'spell'; owner: number; spell: string; x: number; z: number };
 
 export interface World {
   tick: number;
@@ -133,6 +144,8 @@ export interface World {
   buildings: Building[];
   players: Player[];
   projectiles: Projectile[];
+  /** Recent ability and spell effects, for drawing only (not part of the game state). */
+  effects: Effect[];
   nextId: number;
   /** Commands to apply at the start of the next tick. */
   pending: Command[];
@@ -149,8 +162,9 @@ export function createWorld(seed: number, mapSize = 128, mapOpts: MapOptions = {
     rng: new Rng(seed ^ 0x9e3779b9),
     battalions: [],
     buildings: [],
-    players: [0, 1, 2, 3].map(() => ({ resources: STARTING_RESOURCES })),
+    players: [0, 1, 2, 3].map((i) => ({ resources: STARTING_RESOURCES, power: 0, faction: i % 2 ? 'orcs' : 'humans', spellReady: {} })),
     projectiles: [],
+    effects: [],
     nextId: 1,
     pending: [],
   };
@@ -182,7 +196,7 @@ export const isRouting = (b: Battalion) => b.routTicks > 0;
 export const isMoving = (b: Battalion) => b.path.length > 0;
 export const hpFraction = (b: Battalion) => {
   const u = UNIT_TYPES[b.type];
-  return b.soldiers.reduce((n, s) => n + (s.alive ? s.hp : 0), 0) / (u.hp * u.soldiers);
+  return b.soldiers.reduce((n, s) => n + (s.alive ? s.hp : 0), 0) / (maxHp(b) * u.soldiers);
 };
 
 export function formationWidth(b: Battalion): number {
@@ -210,7 +224,7 @@ export function spawnBattalion(w: World, owner: number, type: UnitTypeId, x: num
     id: w.nextId++, owner, type, x, z, px: x, pz: z, facing, endFacing: facing,
     path: [], trail: [{ x, z }], soldiers: [], target: null, siege: null, forced: false,
     morale: 100, routTicks: 0, lastCombatTick: -1000, chargeTicks: 0, repathTick: 0, deadTick: -1,
-    side: -1, sideSlot: 0, sideTarget: -1,
+    side: -1, sideSlot: 0, sideTarget: -1, xp: 0, level: 1, buffs: {}, abilityReady: [0, 0, 0],
   };
   for (let i = 0; i < u.soldiers; i++) {
     const p = slotPos(b, i, u.soldiers);
@@ -437,11 +451,18 @@ export function flankMultiplier(b: Battalion, fromX: number, fromZ: number): num
   return ax * Math.cos(b.facing) + az * Math.sin(b.facing) < -formationDepth(b) / 2 ? FLANK_BONUS : 1;
 }
 
-function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: number, fromZ: number) {
+/** Power points a player earns for each enemy soldier killed: a share of its battalion's cost. */
+const POWER_PER_COST = 1 / 16;
+
+/**
+ * Damage a soldier. `attacker` (the battalion that struck, if any) gets the
+ * kill credit: power points for its player, experience if it is a hero.
+ */
+export function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: number, fromZ: number, attacker?: Battalion | null) {
   if (!s.alive) return;
   const flank = flankMultiplier(b, fromX, fromZ);
   const fromBehind = flank > 1;
-  let d = damage * flank;
+  let d = damage * flank * defenseMultiplier(w, b);
   if (isRouting(b)) d *= 1.5;
   s.hp -= d;
   b.lastCombatTick = w.tick;
@@ -452,13 +473,18 @@ function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: number,
     s.deathTick = w.tick;
     s.route = [];
     b.morale -= (100 / UNIT_TYPES[b.type].soldiers) * 1.3;
+    if (attacker && attacker.owner !== b.owner) {
+      const worth = UNIT_TYPES[b.type].cost / UNIT_TYPES[b.type].soldiers;
+      w.players[attacker.owner].power += worth * POWER_PER_COST;
+      if (UNIT_TYPES[attacker.type].class === 'hero') grantXp(attacker, worth);
+    }
     if (aliveCount(b) === 0) {
       b.deadTick = w.tick;
       b.path = [];
       b.target = null;
     }
   }
-  if (!isDead(b) && !isRouting(b) && b.morale < ROUT_MORALE) rout(w, b);
+  if (!isDead(b) && !isRouting(b) && b.morale < ROUT_MORALE && !isSteadfast(w, b)) rout(w, b);
   // An idle battalion that is hit fights back.
   if (!isDead(b) && b.target === null && !b.forced && !isRouting(b)) {
     const attacker = nearestEnemy(w, b, 40, fromX, fromZ);
@@ -560,6 +586,11 @@ function planBattalion(w: World, b: Battalion) {
     return;
   }
 
+  // Morale lost to anything (not just wounds, e.g. war cries and terror) can break a battalion.
+  if (b.morale < ROUT_MORALE && !isSteadfast(w, b)) {
+    rout(w, b);
+    return;
+  }
   // Morale recovers out of combat.
   if (w.tick - b.lastCombatTick > TICK_RATE * 3) b.morale = Math.min(100, b.morale + 2 * DT);
 
@@ -751,7 +782,7 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
   const target = battalionById(w, b.target);
   const engaged = !!target && !isRouting(b) && dist(b.x, b.z, target.x, target.z) < ENGAGE_DIST + formationDepth(target);
   const charging = u.class === 'cavalry' && b.chargeTicks >= CHARGE_TICKS && !isRouting(b);
-  const interval = Math.round(u.attackInterval * TICK_RATE);
+  const interval = Math.max(4, Math.round((u.attackInterval * TICK_RATE) / hasteMultiplier(w, b)));
 
   alive.forEach((s, i) => {
     s.px = s.x;
@@ -816,8 +847,8 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
         const d = dist(foe.x, foe.z, s.x, s.z);
         if (d <= reach) {
           if (s.cooldown === 0) {
-            const mult = COUNTERS[u.class][UNIT_TYPES[foeB.type].class];
-            hurt(w, foeB, foe, u.damage * mult, s.x, s.z);
+            const mult = counter(u.class, UNIT_TYPES[foeB.type].class) * damageMultiplier(w, b);
+            hurt(w, foeB, foe, u.damage * mult, s.x, s.z, b);
             s.cooldown = interval;
             s.attackTick = w.tick;
           }
@@ -834,8 +865,8 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
       const touching = grid.near(s.x, s.z, u.radius + 0.9, scratch).find((e) => e.b.owner !== b.owner);
       if (touching) {
         if (s.cooldown === 0) {
-          const mult = COUNTERS[u.class][UNIT_TYPES[touching.b.type].class];
-          hurt(w, touching.b, touching.s, u.damage * mult, s.x, s.z);
+          const mult = counter(u.class, UNIT_TYPES[touching.b.type].class) * damageMultiplier(w, b);
+          hurt(w, touching.b, touching.s, u.damage * mult, s.x, s.z, b);
           s.cooldown = interval;
           s.attackTick = w.tick;
         }
@@ -849,8 +880,9 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
           const spread = 0.35 + d * 0.025;
           w.projectiles.push({
             owner: b.owner,
+            from: b.id,
             cls: u.class,
-            damage: u.rangedDamage!,
+            damage: u.rangedDamage! * damageMultiplier(w, b),
             x0: s.x,
             z0: s.z,
             x1: o.x + (o.x - o.px) * TICK_RATE * lead + w.rng.range(-spread, spread),
@@ -874,7 +906,7 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
           const n = BUILDING_TYPES[bld.type].size;
           const lead = d / ARROW_SPEED;
           w.projectiles.push({
-            owner: b.owner, cls: u.class, damage: u.rangedDamage!, x0: s.x, z0: s.z,
+            owner: b.owner, from: b.id, cls: u.class, damage: u.rangedDamage!, x0: s.x, z0: s.z,
             x1: bld.i0 + 0.5 + w.rng.next() * (n - 1), z1: bld.j0 + 0.5 + w.rng.next() * (n - 1),
             tick0: w.tick, tick1: w.tick + Math.max(1, Math.round(lead * TICK_RATE)),
           });
@@ -884,7 +916,7 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
       } else if (dist(b.x, b.z, edge.x, edge.z) < ENGAGE_DIST + 4 || d < 3) {
         if (d <= u.radius + u.reach + 0.3) {
           if (s.cooldown === 0) {
-            damageBuilding(w, bld, u.damage * VS_BUILDING[u.class]);
+            damageBuilding(w, bld, u.damage * VS_BUILDING[u.class] * damageMultiplier(w, b));
             s.cooldown = interval;
             s.attackTick = w.tick;
           }
@@ -930,12 +962,12 @@ function stepSoldiers(w: World, b: Battalion, grid: Grid) {
         const victim = UNIT_TYPES[e.b.type];
         if (victim.class === 'pike' && !isRouting(e.b)) {
           // Riding onto a wall of spears.
-          hurt(w, b, s, victim.damage * COUNTERS.pike.cavalry * 1.5, e.s.x, e.s.z);
+          hurt(w, b, s, victim.damage * counter('pike', 'cavalry') * 1.5, e.s.x, e.s.z, e.b);
           e.s.trampleCd = TICK_RATE;
           continue;
         }
-        if (victim.class === 'cavalry') continue;
-        hurt(w, e.b, e.s, u.trample! * COUNTERS.cavalry[victim.class] * 0.6, s.x, s.z);
+        if (victim.class === 'cavalry' || victim.class === 'hero') continue;
+        hurt(w, e.b, e.s, u.trample! * counter('cavalry', victim.class) * 0.6 * damageMultiplier(w, b), s.x, s.z, b);
         e.b.morale -= 1.2;
         e.s.trampleCd = TICK_RATE;
         e.s.stun = 12;
@@ -969,7 +1001,7 @@ function stepProjectiles(w: World, grid: Grid) {
       }
     }
     if (hit) {
-      hurt(w, hit.b, hit.s, p.damage * COUNTERS[p.cls][UNIT_TYPES[hit.b.type].class], p.x0, p.z0);
+      hurt(w, hit.b, hit.s, p.damage * counter(p.cls, UNIT_TYPES[hit.b.type].class), p.x0, p.z0, battalionById(w, p.from));
       continue;
     }
     const bld = w.buildings.find((b) => b.owner !== p.owner && !isDestroyed(b) && insideFootprint(b, p.x1, p.z1, 0.2));
@@ -1013,7 +1045,11 @@ export function step(w: World) {
     else if (c.type === 'build') applyBuild(w, c);
     else if (c.type === 'train') applyTrain(w, c);
     else if (c.type === 'cancel') applyCancel(w, c);
-    else applyRally(w, c);
+    else if (c.type === 'rally') applyRally(w, c);
+    else if (c.type === 'ability') {
+      const b = battalionById(w, c.battalion);
+      if (b && b.owner === c.owner && !isDead(b)) useAbility(w, b, c.index);
+    } else castSpell(w, c.owner, c.spell, c.x, c.z);
   }
   stepEconomy(w);
   for (const b of w.battalions) if (!isDead(b)) planBattalion(w, b);
@@ -1027,10 +1063,12 @@ export function step(w: World) {
   // Clear away battalions whose last soldier fell long ago.
   w.battalions = w.battalions.filter((b) => !isDead(b) || w.tick - b.deadTick < CORPSE_TICKS);
   w.buildings = w.buildings.filter((b) => !isDestroyed(b) || w.tick - b.destroyedTick < BUILDING_CORPSE_TICKS);
+  if (w.effects.length) w.effects = w.effects.filter((e) => w.tick - e.tick < TICK_RATE * 3);
   w.tick++;
 }
 
 export const CORPSE_TIME = CORPSE_TICKS;
+export { collideTerrain, nearestEnemy };
 export { MAX_QUEUE, footprint };
 
 /** Deterministic fingerprint of the simulation state, for tests and desync checks. */
@@ -1043,7 +1081,10 @@ export function stateHash(w: World): string {
   mix(w.tick);
   mix(w.rng.state);
   mix(w.projectiles.length);
-  for (const p of w.players) mix(p.resources);
+  for (const p of w.players) {
+    mix(p.resources);
+    mix(p.power);
+  }
   for (const b of w.buildings) {
     mix(b.id);
     mix(b.hp);
@@ -1056,6 +1097,7 @@ export function stateHash(w: World): string {
     mix(b.z);
     mix(b.facing);
     mix(b.morale);
+    mix(b.xp);
     for (const s of b.soldiers) {
       mix(s.x);
       mix(s.z);
