@@ -26,6 +26,8 @@ export interface BuildingType {
   buildRadius: number;
   trains: UnitTypeId[];
   builds: BuildingTypeId[];
+  /** How far this building sees, in world units (half while under construction). */
+  sight: number;
   /** Towers: arrows per volley, range, damage per arrow and seconds between volleys. */
   arrows?: number;
   arrowRange?: number;

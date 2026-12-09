@@ -13,6 +13,8 @@ export interface GameOptions {
   foe: Faction;
   difficulty: Difficulty;
   seed: number;
+  /** Fog of war: you see only as far as your buildings and units do. */
+  fog: boolean;
 }
 
 /** Game options live in the URL, so a reload restarts the same game and links can be shared. */
@@ -28,11 +30,12 @@ export function readOptions(): GameOptions | null {
     foe: f(p.get('foe'), 'orcs'),
     difficulty: d === 'easy' || d === 'hard' ? d : 'normal',
     seed: Number(p.get('seed')) || 7,
+    fog: p.get('fog') ? p.get('fog') === 'on' : mode === 'skirmish',
   };
 }
 
 function go(o: GameOptions) {
-  const p = new URLSearchParams({ mode: o.mode, faction: o.faction, foe: o.foe, ai: o.difficulty, seed: String(o.seed) });
+  const p = new URLSearchParams({ mode: o.mode, faction: o.faction, foe: o.foe, ai: o.difficulty, seed: String(o.seed), fog: o.fog ? 'on' : 'off' });
   location.search = p.toString();
 }
 
@@ -59,7 +62,7 @@ const LEVELS: [Difficulty, string, string][] = [
 /** The start screen. */
 export function showMainMenu() {
   const saved = JSON.parse(localStorage.getItem('realms-options') ?? '{}') as Partial<GameOptions>;
-  const o: GameOptions = { mode: 'skirmish', faction: saved.faction ?? 'humans', foe: saved.foe ?? 'orcs', difficulty: saved.difficulty ?? 'normal', seed: randomSeed() };
+  const o: GameOptions = { mode: 'skirmish', faction: saved.faction ?? 'humans', foe: saved.foe ?? 'orcs', difficulty: saved.difficulty ?? 'normal', seed: randomSeed(), fog: saved.fog ?? true };
   const names = Object.keys(FACTIONS) as Faction[];
   const el = overlay(
     'main-menu',
@@ -76,6 +79,7 @@ export function showMainMenu() {
          <div class="foes" role="radiogroup" aria-label="Opponent">${names.map((f) => `<button class="foe" data-key="foe" data-v="${f}" role="radio"><span class="portrait"><img src="${portrait(f)}" alt=""></span>${FACTIONS[f].name}</button>`).join('')}</div>
          <h2>Map</h2>
          <div class="mapline"><input id="seed" type="number" min="1" max="99999" value="${o.seed}" aria-label="Map number"><button id="reroll" class="die" aria-label="Random map"><img src="${kit('marker-die.svg')}" alt=""></button></div>
+         <label class="check"><input id="fog" type="checkbox" ${o.fog ? 'checked' : ''}><span>Fog of war <i>You see only as far as your buildings and units do.</i></span></label>
        </div>
        <div>
          <h2>Difficulty</h2>
@@ -104,7 +108,8 @@ export function showMainMenu() {
   const start = (mode: Mode) => {
     o.mode = mode;
     o.seed = Math.max(1, Math.floor(Number(seedEl.value)) || randomSeed());
-    localStorage.setItem('realms-options', JSON.stringify({ faction: o.faction, foe: o.foe, difficulty: o.difficulty }));
+    o.fog = (el.querySelector('#fog') as HTMLInputElement).checked && mode === 'skirmish';
+    localStorage.setItem('realms-options', JSON.stringify({ faction: o.faction, foe: o.foe, difficulty: o.difficulty, fog: (el.querySelector('#fog') as HTMLInputElement).checked }));
     go(o);
   };
   el.querySelector('#start')!.addEventListener('click', () => start('skirmish'));

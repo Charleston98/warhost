@@ -14,9 +14,10 @@ function colored(geo: THREE.BufferGeometry, color: string): THREE.BufferGeometry
 }
 
 /** Instanced low-poly trees and rocks. */
-export function buildProps(map: GameMap): THREE.Group {
+export function buildProps(map: GameMap, applyFog?: (m: THREE.Material) => void): THREE.Group {
   const group = new THREE.Group();
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  applyFog?.(mat);
 
   const tree = mergeGeometries([
     colored(new THREE.CylinderGeometry(0.12, 0.16, 0.8, 5).translate(0, 0.4, 0), '#6b4a2b'),

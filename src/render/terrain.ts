@@ -12,7 +12,7 @@ const ROCK = new THREE.Color('#7a766c');
 const PEAK = new THREE.Color('#a6a398');
 
 /** Flat-shaded low-poly terrain: one colour per triangle. */
-export function buildTerrain(map: GameMap): THREE.Mesh {
+export function buildTerrain(map: GameMap, applyFog?: (m: THREE.Material) => void): THREE.Mesh {
   const s = map.size, W = s + 1;
   const rng = new Rng(1234);
   const pos: number[] = [];
@@ -64,6 +64,7 @@ export function buildTerrain(map: GameMap): THREE.Mesh {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   geo.computeVertexNormals();
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  applyFog?.(mat);
   const mesh = new THREE.Mesh(geo, mat);
   mesh.receiveShadow = true;
   return mesh;

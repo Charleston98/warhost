@@ -10,6 +10,7 @@ import { duel } from './battle';
 import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, landIncome, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
 import { FACTIONS, fortressOf, fortressSpot, setupSandbox, setupSkirmish } from '../src/sim/scenario';
 import { ROCK, WOODS } from '../src/sim/map';
+import { canSee, exploredAt, knows, visibleAt } from '../src/sim/vision';
 import type { Faction } from '../src/sim/buildings';
 import { addBuilding, buildingById, hpFraction, STARTING_RESOURCES } from '../src/sim/world';
 import { ABILITIES, abilityState, grantXp, LEVEL_XP, maxHp, spellsFor, spellState } from '../src/sim/heroes';
@@ -666,6 +667,86 @@ for (let seed = 1; seed <= 20; seed++) {
   issue(w, { type: 'attack', owner: 0, battalions: [hero.id], target: prey.id });
   for (let k = 0; k < TICK_RATE * 1.5; k++) step(w);
   check('the elven warden shoots from range', hpFraction(prey) < 1 && Math.hypot(hero.x - prey.x, hero.z - prey.z) > 15, `hp ${hpFraction(prey).toFixed(2)}, gap ${Math.hypot(hero.x - prey.x, hero.z - prey.z).toFixed(1)}`);
+}
+
+// ---------------------------------------------------------------------------
+section('Fog of war: sight radii, exploration and orders');
+{
+  const w = createWorld(1, 128, { flat: true });
+  w.fogEnabled = true;
+  const sight = UNIT_TYPES.human_swordsmen.sight;
+  const mine = spawnBattalion(w, 0, 'human_swordsmen', 40, 64, 0);
+  const near = spawnBattalion(w, 1, 'orc_warriors', 40 + sight - 3, 64, Math.PI);
+  const far = spawnBattalion(w, 1, 'orc_warriors', 40 + sight + 8, 90, Math.PI);
+  step(w);
+  check('you see enemies inside your sight radius', canSee(w, 0, near));
+  check('you do not see enemies beyond it', !canSee(w, 0, far));
+  check('you always see your own', canSee(w, 0, mine));
+  check('and the enemy sees you when you are in their sight', canSee(w, 1, mine));
+  check('terrain in sight is visible', visibleAt(w, 0, 40 + sight - 1, 64) && !visibleAt(w, 0, 40 + sight + 2, 64));
+
+  // Orders need a target in sight.
+  issue(w, { type: 'attack', owner: 0, battalions: [mine.id], target: far.id });
+  step(w);
+  check("you can't order an attack on what you can't see", mine.target === null);
+  issue(w, { type: 'attack', owner: 0, battalions: [mine.id], target: near.id });
+  step(w);
+  check('but you can on what you can', mine.target === near.id);
+}
+{
+  // Walking reveals ground that stays on the map afterwards.
+  const w = createWorld(1, 128, { flat: true });
+  w.fogEnabled = true;
+  const scout = spawnBattalion(w, 0, 'human_knights', 30, 64, 0);
+  step(w);
+  check('ground far ahead is unexplored', !exploredAt(w, 0, 90, 64));
+  issue(w, { type: 'move', owner: 0, battalions: [scout.id], x: 95, z: 64 });
+  for (let k = 0; k < TICK_RATE * 14; k++) step(w);
+  check('ground the scout passed is explored', exploredAt(w, 0, 60, 64) && exploredAt(w, 0, 90, 64));
+  check('but only visible where it is now', visibleAt(w, 0, 95, 64) && !visibleAt(w, 0, 40, 64));
+  check('the enemy knows nothing of it', !exploredAt(w, 1, 60, 64));
+}
+{
+  // Buildings see too, and less while they are going up.
+  const w = createWorld(1, 128, { flat: true });
+  w.fogEnabled = true;
+  const fort = addBuilding(w, 0, 'human_fortress', 30, 64);
+  const farm = addBuilding(w, 0, 'human_farm', 30, 118, false);
+  step(w);
+  const r = BUILDING_TYPES.human_fortress.sight;
+  check('a fortress sees far', visibleAt(w, 0, fort.x + r - 2, fort.z) && !visibleAt(w, 0, fort.x + r + 3, fort.z));
+  const half = BUILDING_TYPES.human_farm.sight * 0.5;
+  check('a building under construction sees half as far', visibleAt(w, 0, farm.x + half - 2, farm.z) && !visibleAt(w, 0, farm.x + half + 3, farm.z));
+  const spy = spawnBattalion(w, 1, 'orc_warriors', fort.x + 20, 64, 0);
+  step(w);
+  check('buildings spot enemies', canSee(w, 0, spy));
+  // Enemy buildings seen once are remembered.
+  const theirs = addBuilding(w, 1, 'orc_pit', 30 + r - 6, 64);
+  step(w);
+  check('a building seen is known', knows(w, 0, theirs));
+  const far2 = addBuilding(w, 1, 'orc_pit', 110, 20);
+  step(w);
+  check("a building not yet seen isn't known", !knows(w, 0, far2));
+}
+{
+  // With fog off everything is visible and attacks work at any range.
+  const w = createWorld(1, 128, { flat: true });
+  const a = spawnBattalion(w, 0, 'human_swordsmen', 20, 64, 0);
+  const b = spawnBattalion(w, 1, 'orc_warriors', 100, 64, Math.PI);
+  step(w);
+  check('no fog: you see everything', canSee(w, 0, b));
+  issue(w, { type: 'attack', owner: 0, battalions: [a.id], target: b.id });
+  step(w);
+  check('no fog: you can attack anywhere', a.target === b.id);
+}
+{
+  // The vision update stays cheap with a full battlefield.
+  const w = createWorld(7);
+  setupSandbox(w, { reps: 4, fog: true });
+  const t0 = performance.now();
+  for (let k = 0; k < 200; k++) step(w);
+  const per = (performance.now() - t0) / 200;
+  check('600 soldiers with fog still tick fast', per < 5, `${per.toFixed(2)} ms`);
 }
 
 // ---------------------------------------------------------------------------

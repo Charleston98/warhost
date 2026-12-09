@@ -24,12 +24,12 @@ export class EffectsView {
   private rings = new Map<Effect, THREE.Mesh>();
   private geo = new THREE.RingGeometry(0.88, 1, 48).rotateX(-Math.PI / 2);
 
-  update(w: World, alpha: number) {
+  update(w: World, alpha: number, shown: (e: Effect) => boolean = () => true) {
     const now = w.tick - 1 + alpha;
     const live = new Set<Effect>();
     for (const e of w.effects) {
       const t = (now - e.tick) / LIFE;
-      if (t < 0 || t > 1) continue;
+      if (t < 0 || t > 1 || !shown(e)) continue;
       live.add(e);
       let m = this.rings.get(e);
       if (!m) {

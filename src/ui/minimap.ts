@@ -3,6 +3,7 @@ import { BUILDING_TYPES, isDestroyed } from '../sim/buildings';
 import { ROCK, WOODS, type GameMap } from '../sim/map';
 import { UNIT_TYPES } from '../sim/units';
 import { aliveCount, isDead, issue, type World } from '../sim/world';
+import { canSee, EXPLORED, knows, VISIBLE } from '../sim/vision';
 import { TEAM_COLORS } from '../render/army';
 import type { RtsCamera } from '../render/camera';
 import { kit } from './icons';
@@ -20,8 +21,9 @@ export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private base: HTMLCanvasElement;
   private last = 0;
+  private fogCanvas = document.createElement('canvas');
 
-  constructor(private world: World, player: number, private rts: RtsCamera, getSelection: () => number[]) {
+  constructor(private world: World, private player: number, private rts: RtsCamera, getSelection: () => number[]) {
     this.el = document.createElement('div');
     this.el.id = 'minimap';
     this.canvas = document.createElement('canvas');
@@ -91,6 +93,26 @@ export class Minimap {
     return c;
   }
 
+  /** Black over what has never been seen; a haze over what is out of sight now. */
+  private drawFog(g: CanvasRenderingContext2D) {
+    const w = this.world;
+    if (!w.fogEnabled) return;
+    const n = w.map.size, c = this.fogCanvas;
+    if (c.width !== n) c.width = c.height = n;
+    const f = c.getContext('2d')!;
+    const img = f.createImageData(n, n);
+    const grid = w.fog[this.player];
+    for (let i = 0; i < n * n; i++) {
+      img.data[i * 4 + 3] = grid[i] === VISIBLE ? 0 : grid[i] === EXPLORED ? 120 : 236;
+      img.data[i * 4] = 12;
+      img.data[i * 4 + 1] = 9;
+      img.data[i * 4 + 2] = 6;
+    }
+    f.putImageData(img, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.drawImage(c, 0, 0, BACK, BACK);
+  }
+
   /** Where the camera's four screen corners land on the ground. */
   private frustum(): { x: number; z: number }[] {
     const cam = this.rts.camera;
@@ -117,9 +139,10 @@ export class Minimap {
     g.clip();
     g.imageSmoothingEnabled = true;
     g.drawImage(this.base, 0, 0, BACK, BACK);
+    this.drawFog(g);
 
     for (const b of w.buildings) {
-      if (isDestroyed(b)) continue;
+      if (isDestroyed(b) || !knows(w, this.player, b)) continue;
       const n = BUILDING_TYPES[b.type].size;
       g.fillStyle = TEAM_COLORS[b.owner % TEAM_COLORS.length];
       g.strokeStyle = '#2b1d12';
@@ -128,7 +151,7 @@ export class Minimap {
       g.strokeRect(b.i0 * k, b.j0 * k, n * k, n * k);
     }
     for (const b of w.battalions) {
-      if (isDead(b) || aliveCount(b) === 0) continue;
+      if (isDead(b) || aliveCount(b) === 0 || !canSee(w, this.player, b)) continue;
       const hero = UNIT_TYPES[b.type].class === 'hero';
       g.fillStyle = TEAM_COLORS[b.owner % TEAM_COLORS.length];
       g.strokeStyle = '#2b1d12';

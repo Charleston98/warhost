@@ -34,6 +34,10 @@ The game's settings are in the URL (`?mode=skirmish&faction=orcs&foe=humans&ai=h
 
 Every base has a wood on one flank and an outcrop of rock on the other, so any faction can start on either side. `npx tsx tools/faction-balance.ts` plays every pairing computer-vs-computer to check balance.
 
+## Fog of war
+
+In a skirmish you see only as far as your battalions and buildings do. Each has its own sight radius (infantry about 21, archers 25, cavalry 31, heroes 27, a fortress 38; elves see a little further), and buildings under construction see half as far. Ground you've seen stays on your map, dimmed; buildings you've seen stay marked. You can't select or order an attack on enemies you can't see. The computer plays under the same fog: it reacts to what it sees, remembers what kinds of soldiers it has met, and marches on the enemy's starting position to find out what's there. Turn it off in the menu (or `&fog=off`); the battle sandbox starts with it off.
+
 ## Heroes and spells
 
 - **Aldric, Captain of the Guard** (Humans) and **Gorrak the Warchief** (Orcs) start on the field and can be retrained at the fortress (one at a time). Heroes never rout.

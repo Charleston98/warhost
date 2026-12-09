@@ -1,6 +1,7 @@
 import { BUILDING_TYPES, canTrain, footprint, heroBusy, isComplete, isDestroyed, landIncome, placementProblem, type Building, type BuildingTypeId } from './buildings';
 import { abilitiesOf, abilityState, isHero, spellsFor, spellState } from './heroes';
-import { fortressOf, kitOf } from './scenario';
+import { fortressOf, fortressSpot, kitOf } from './scenario';
+import { canSee, knows } from './vision';
 import { COUNTERS, UNIT_TYPES, type UnitClass, type UnitTypeId } from './units';
 import { battalionById, hpFraction, isDead, isMoving, isRouting, issue, TICK_RATE, type Battalion, type World } from './world';
 
@@ -36,9 +37,11 @@ const DEFEND_RADIUS = 34;
 const ENGAGE_RADIUS = 20;
 
 /**
- * The computer opponent. It sees the whole map (no fog of war yet) and plays
- * by issuing the same commands a player would, so it can't do anything a
- * player can't. One instance per computer player; call tick() every sim tick.
+ * The computer opponent. It plays under the same fog of war as a person: it
+ * reacts to enemies it can see, remembers what kinds of units it has met, and
+ * knows where the enemy starts but not what they have built until it finds
+ * it. It plays by issuing the same commands a player would. One instance per
+ * computer player; call tick() every sim tick.
  */
 export class SkirmishAi {
   readonly params: Params;
@@ -48,6 +51,8 @@ export class SkirmishAi {
   private heroRetreatUntil = 0;
   private rallySet = new Set<number>();
   private unitTurn = 0;
+  /** The most of each class of enemy it has seen at once. */
+  private seenClasses = new Map<UnitClass, number>();
 
   constructor(readonly owner: number, readonly difficulty: Difficulty = 'normal') {
     this.params = DIFFICULTY[difficulty];
@@ -146,9 +151,10 @@ export class SkirmishAi {
     return best;
   }
 
+  /** The enemy fortress if it has been seen; otherwise where the enemy starts (everyone knows that). */
   private enemyHome(w: World) {
-    const foe = w.buildings.find((b) => b.owner !== this.owner && !isDestroyed(b) && BUILDING_TYPES[b.type].kind === 'fortress');
-    return foe ?? { x: w.map.size - fortressOf(w, this.owner)!.x, z: w.map.size / 2 };
+    const foe = w.buildings.find((b) => b.owner !== this.owner && !isDestroyed(b) && BUILDING_TYPES[b.type].kind === 'fortress' && knows(w, this.owner, b));
+    return foe ?? fortressSpot(w, this.owner === 0 ? 1 : 0);
   }
 
   /** Where the army gathers between attacks: in front of the base. */
@@ -209,8 +215,7 @@ export class SkirmishAi {
   private chooseUnit(w: World, options: UnitTypeId[]): UnitTypeId | null {
     if (!options.length) return null;
     if (!this.params.counters || options.length === 1) return options[this.unitTurn++ % options.length];
-    const enemy = new Map<UnitClass, number>();
-    for (const b of w.battalions) if (b.owner !== this.owner && !isDead(b)) enemy.set(UNIT_TYPES[b.type].class, (enemy.get(UNIT_TYPES[b.type].class) ?? 0) + 1);
+    const enemy = this.seenClasses;
     const mine = new Map<UnitTypeId, number>();
     for (const b of this.army(w)) mine.set(b.type, (mine.get(b.type) ?? 0) + 1);
     let best = options[0], bestScore = -Infinity;
@@ -251,9 +256,22 @@ export class SkirmishAi {
     return best;
   }
 
+  /** Enemy battalions in sight right now. */
+  private visibleFoes(w: World): Battalion[] {
+    return w.battalions.filter((b) => b.owner !== this.owner && !isDead(b) && canSee(w, this.owner, b));
+  }
+
+  /** Remember the mix of enemy units seen so far, to choose counters. */
+  private remember(foes: Battalion[]) {
+    const now = new Map<UnitClass, number>();
+    for (const f of foes) now.set(UNIT_TYPES[f.type].class, (now.get(UNIT_TYPES[f.type].class) ?? 0) + 1);
+    for (const [c, n] of now) this.seenClasses.set(c, Math.max(this.seenClasses.get(c) ?? 0, n));
+  }
+
   private command(w: World, fortress: Building) {
     const army = this.army(w).filter((b) => !isRouting(b) && !(isHero(b) && w.tick < this.heroRetreatUntil));
-    const foes = w.battalions.filter((b) => b.owner !== this.owner && !isDead(b));
+    const foes = this.visibleFoes(w);
+    this.remember(foes);
     const mine = this.mine(w);
 
     // Defend: enemies near our buildings come first.
@@ -295,6 +313,8 @@ export class SkirmishAi {
       return;
     }
     const target = this.attackTarget(w, army);
+    const home = this.enemyHome(w);
+    const idleNoTarget: Battalion[] = [];
     for (const b of army) {
       const foe = this.pickFoe(b, foes, ENGAGE_RADIUS);
       if (foe) {
@@ -303,8 +323,12 @@ export class SkirmishAi {
         }
       } else if (target && b.target === null && b.siege !== target.id) {
         issue(w, { type: 'attack', owner: this.owner, battalions: [b.id], target: target.id });
+      } else if (!target && b.target === null && !isMoving(b) && b.siege === null) {
+        // No known target: march to where the enemy starts and see what's there.
+        idleNoTarget.push(b);
       }
     }
+    if (idleNoTarget.length) issue(w, { type: 'move', owner: this.owner, battalions: idleNoTarget.map((b) => b.id), x: home.x - Math.sign(home.x - fortress.x) * 12, z: home.z });
   }
 
   /**
@@ -314,7 +338,8 @@ export class SkirmishAi {
   private attackTarget(w: World, army: Battalion[]): Building | null {
     if (!army.length) return null;
     const cx = army.reduce((n, b) => n + b.x, 0) / army.length, cz = army.reduce((n, b) => n + b.z, 0) / army.length;
-    const theirs = w.buildings.filter((b) => b.owner !== this.owner && !isDestroyed(b));
+    // Only buildings it has actually seen.
+    const theirs = w.buildings.filter((b) => b.owner !== this.owner && !isDestroyed(b) && knows(w, this.owner, b));
     const fort = theirs.find((b) => BUILDING_TYPES[b.type].kind === 'fortress');
     if (fort && this.wave >= 2) return fort;
     const rank = (b: Building) => ({ resource: 0, production: 1, fortress: 2 })[BUILDING_TYPES[b.type].kind];

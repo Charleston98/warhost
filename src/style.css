@@ -316,3 +316,7 @@ body.mode-skirmish .sandbox-only { display: none; }
 body::after { content: ''; position: fixed; inset: 0; pointer-events: none; z-index: 1; background: radial-gradient(ellipse at center, transparent 55%, rgba(18, 12, 8, 0.38) 100%); }
 .overlay, #hud, #minimap, #resources, #builds, #context, #spellbook, #feed, #help, #notice, #tip { z-index: 5; }
 .overlay { z-index: 50 !important; }
+
+.check { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; cursor: pointer; font: 700 0.85rem var(--display); }
+.check input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--crim); flex: none; }
+.check i { display: block; margin-top: 2px; font: italic 400 0.85rem var(--serif); color: var(--ink-soft); }

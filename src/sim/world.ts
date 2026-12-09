@@ -7,6 +7,7 @@ import {
 } from './buildings';
 import { counter, UNIT_TYPES, VS_BUILDING, type UnitClass, type UnitTypeId } from './units';
 import { FACTIONS } from './scenario';
+import { canSee, exploredAt, FOG_PERIOD, updateVision } from './vision';
 import { castSpell, damageMultiplier, defenseMultiplier, grantXp, hasteMultiplier, isSteadfast, maxHp, useAbility, type Buffs, type Effect } from './heroes';
 
 /** Simulation ticks per second. The sim always advances in whole ticks. */
@@ -145,6 +146,10 @@ export interface World {
   buildings: Building[];
   players: Player[];
   projectiles: Projectile[];
+  /** Fog of war: when on, each player sees only what their battalions and buildings can. */
+  fogEnabled: boolean;
+  /** Per player, one cell state each (see vision.ts): unseen, explored or visible. */
+  fog: Uint8Array[];
   /** The player who won (their enemy's fortress fell), or null while the game goes on. */
   winner: number | null;
   /** Recent ability and spell effects, for drawing only (not part of the game state). */
@@ -170,6 +175,8 @@ export function createWorld(seed: number, mapSize = 128, mapOpts: MapOptions = {
       stats: { trained: 0, killed: 0, lost: 0, buildingsLost: 0 },
     })),
     winner: null,
+    fogEnabled: false,
+    fog: [0, 1, 2, 3].map(() => new Uint8Array(mapSize * mapSize)),
     projectiles: [],
     effects: [],
     nextId: 1,
@@ -308,7 +315,7 @@ function applyMove(w: World, cmd: Extract<Command, { type: 'move' }>) {
 function applyAttack(w: World, cmd: Extract<Command, { type: 'attack' }>) {
   const building = buildingById(w, cmd.target);
   if (building) {
-    if (isDestroyed(building) || building.owner === cmd.owner) return;
+    if (isDestroyed(building) || building.owner === cmd.owner || !exploredAt(w, cmd.owner, building.x, building.z)) return;
     for (const b of commandable(w, cmd)) {
       b.siege = building.id;
       b.target = null;
@@ -320,7 +327,8 @@ function applyAttack(w: World, cmd: Extract<Command, { type: 'attack' }>) {
     return;
   }
   const target = battalionById(w, cmd.target);
-  if (!target || isDead(target) || target.owner === cmd.owner) return;
+  // You can only order an attack on what you can see.
+  if (!target || isDead(target) || target.owner === cmd.owner || !canSee(w, cmd.owner, target)) return;
   for (const b of commandable(w, cmd)) {
     b.target = target.id;
     b.siege = null;
@@ -1181,6 +1189,7 @@ export function step(w: World) {
   separate(w, new Grid(w));
   // Clear away battalions whose last soldier fell long ago.
   w.battalions = w.battalions.filter((b) => !isDead(b) || w.tick - b.deadTick < CORPSE_TICKS);
+  if (w.fogEnabled && w.tick % FOG_PERIOD === 0) updateVision(w);
   checkVictory(w);
   w.buildings = w.buildings.filter((b) => !isDestroyed(b) || w.tick - b.destroyedTick < BUILDING_CORPSE_TICKS);
   if (w.effects.length) w.effects = w.effects.filter((e) => w.tick - e.tick < TICK_RATE * 3);

@@ -261,7 +261,7 @@ export class BuildingView {
   private bar: { back: THREE.Mesh; fill: THREE.Mesh; prog: THREE.Mesh };
   private ghost: THREE.Mesh;
 
-  constructor() {
+  constructor(private applyFog?: (m: THREE.Material) => void) {
     this.outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffd66b', depthTest: false }));
     this.outline.renderOrder = 5;
     this.outline.visible = false;
@@ -289,7 +289,10 @@ export class BuildingView {
 
   private material(color: string): THREE.MeshLambertMaterial {
     let m = this.materials.get(color);
-    if (!m) this.materials.set(color, (m = new THREE.MeshLambertMaterial({ color, flatShading: true })));
+    if (!m) {
+      this.materials.set(color, (m = new THREE.MeshLambertMaterial({ color, flatShading: true })));
+      this.applyFog?.(m);
+    }
     return m;
   }
 
@@ -307,13 +310,15 @@ export class BuildingView {
     return { group, type: b.type, owner: b.owner };
   }
 
-  update(w: World, alpha: number, selected: number | null, hovered: number | null, camera: THREE.Camera) {
+  update(w: World, alpha: number, selected: number | null, hovered: number | null, camera: THREE.Camera, known: (b: Building) => boolean = () => true) {
     const live = new Set<number>();
     for (const b of w.buildings) {
       live.add(b.id);
       let v = this.views.get(b.id);
       if (!v) this.views.set(b.id, (v = this.build(b, w)));
       const g = v.group;
+      // Enemy buildings you have never seen aren't on your map.
+      g.visible = known(b);
       if (isDestroyed(b)) {
         // Collapse into ruins.
         const t = Math.min(1, (w.tick - b.destroyedTick + alpha) / RUIN_TICKS);

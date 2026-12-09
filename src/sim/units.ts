@@ -33,6 +33,8 @@ export interface UnitType {
   cost: number;
   /** Seconds to train a battalion. */
   trainTime: number;
+  /** How far this battalion sees, in world units. */
+  sight: number;
   /** Heroes only: ability ids, unlocked at increasing levels. */
   abilities?: string[];
 }

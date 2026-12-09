@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { heightAt } from '../sim/map';
 import { BUILDING_TYPES, insideFootprint, isDestroyed, placementProblem, type Building, type BuildingTypeId, type PlacementProblem } from '../sim/buildings';
 import { UNIT_TYPES } from '../sim/units';
+import { canSee, exploredAt } from '../sim/vision';
 import { isDead, issue, type Battalion, type World } from '../sim/world';
 
 const PROBLEM_TEXT: Record<Exclude<PlacementProblem, null>, string> = {
@@ -103,7 +104,7 @@ export class Input {
   pickBattalion(cx: number, cy: number, filter: (b: Battalion) => boolean): Battalion | null {
     let best: Battalion | null = null, bestD = 22;
     for (const b of this.world.battalions) {
-      if (isDead(b) || !filter(b)) continue;
+      if (isDead(b) || !filter(b) || !canSee(this.world, this.player, b)) continue;
       for (const s of b.soldiers) {
         if (!s.alive) continue;
         const p = this.screenOf(s.x, s.z);
@@ -139,7 +140,7 @@ export class Input {
   pickBuilding(cx: number, cy: number): Building | null {
     const g = this.groundAt(cx, cy);
     if (!g) return null;
-    return this.world.buildings.find((b) => !isDestroyed(b) && insideFootprint(b, g.x, g.z, 0.3)) ?? null;
+    return this.world.buildings.find((b) => !isDestroyed(b) && insideFootprint(b, g.x, g.z, 0.3) && (b.owner === this.player || exploredAt(this.world, this.player, b.x, b.z))) ?? null;
   }
 
   selectBuilding(id: number | null) {

@@ -15,7 +15,9 @@ import { Minimap } from './ui/minimap';
 import { Feed, Notifier } from './ui/feed';
 import { installTips } from './ui/tip';
 import { EffectsView } from './render/effects';
-import { aliveCount, createWorld, DT, issue, step } from './sim/world';
+import { FogView } from './render/fog';
+import { canSee, knows, visibleAt } from './sim/vision';
+import { aliveCount, createWorld, DT, issue, step, type Battalion, type Projectile } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const options = readOptions();
@@ -30,11 +32,11 @@ const world = createWorld(seed);
 const [west] = world.map.spawns;
 let ai: SkirmishAi | null = null;
 if (options?.mode === 'skirmish') {
-  setupSkirmish(world, [options.faction, options.foe]);
+  setupSkirmish(world, [options.faction, options.foe], { fog: options.fog });
   ai = new SkirmishAi(1, options.difficulty);
   ai.setup(world);
 } else {
-  setupSandbox(world, { reps: stress ? 4 : 1, factions: options ? [options.faction, options.foe] : ['humans', 'orcs'] });
+  setupSandbox(world, { reps: stress ? 4 : 1, factions: options ? [options.faction, options.foe] : ['humans', 'orcs'], fog: options?.fog ?? false });
 }
 let enemyAttacks = params.has('attack') || inMenu;
 let paused = false;
@@ -67,10 +69,16 @@ Object.assign(sun.shadow.camera, { left: -size * 0.75, right: size * 0.75, top: 
 sun.shadow.bias = -0.0005;
 scene.add(sun, sun.target);
 
-const terrain = buildTerrain(world.map);
-scene.add(terrain, buildProps(world.map));
+const fog = new FogView(world.map.size);
+const terrain = buildTerrain(world.map, fog.apply);
+scene.add(terrain, buildProps(world.map, fog.apply));
 const army = new ArmyView();
-const buildingView = new BuildingView();
+const buildingView = new BuildingView(fog.apply);
+// What the player can see: enemy battalions, arrows and effects out of sight aren't drawn.
+const vision = {
+  battalion: (b: Battalion) => canSee(world, PLAYER, b),
+  projectile: (p: Projectile) => p.owner === PLAYER || visibleAt(world, PLAYER, p.x1, p.z1) || visibleAt(world, PLAYER, p.x0, p.z0),
+};
 const effects = new EffectsView();
 scene.add(army.group, buildingView.group, effects.group);
 
@@ -182,10 +190,11 @@ function frame(now: number) {
   simMs = simMs * 0.9 + (performance.now() - t0) * 0.1;
   rts.update(dt);
   input.update();
-  army.update(world, acc / DT, input.selected, now / 1000, rts.camera, input.hovered);
-  buildingView.update(world, acc / DT, input.selectedBuilding, input.hoveredBuilding, rts.camera);
+  fog.update(world, PLAYER, dt);
+  army.update(world, acc / DT, input.selected, now / 1000, rts.camera, input.hovered, vision);
+  buildingView.update(world, acc / DT, input.selectedBuilding, input.hoveredBuilding, rts.camera, (b) => knows(world, PLAYER, b));
   panel.update();
-  effects.update(world, acc / DT);
+  effects.update(world, acc / DT, (e) => e.owner === PLAYER || visibleAt(world, PLAYER, e.x, e.z));
   spellbook.update();
   minimap.update(now);
   notifier.update(world);

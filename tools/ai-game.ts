@@ -16,7 +16,7 @@ export interface GameResult {
 /** Play one game to the end (or the time limit). */
 export function playAiGame(seed: number, a: Difficulty, b: Difficulty, factions: [Faction, Faction] = ['humans', 'orcs'], maxMinutes = 30): GameResult {
   const w = createWorld(seed);
-  setupSkirmish(w, factions);
+  setupSkirmish(w, factions); // with fog of war: the computer plays blind like a person
   const ais = [new SkirmishAi(0, a), new SkirmishAi(1, b)];
   for (const ai of ais) ai.setup(w);
   const limit = maxMinutes * 60 * TICK_RATE;

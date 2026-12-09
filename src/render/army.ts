@@ -1,10 +1,17 @@
 import * as THREE from 'three';
 import { heightAt } from '../sim/map';
 import { UNIT_TYPES, type UnitTypeId } from '../sim/units';
-import { CORPSE_TIME, DT, hpFraction, isDead, isRouting, TICK_RATE, type World } from '../sim/world';
+import { CORPSE_TIME, DT, hpFraction, isDead, isRouting, TICK_RATE, type Battalion, type Projectile, type World } from '../sim/world';
 import { arrowGeometry, buildModel } from './models';
 
 export const TEAM_COLORS = ['#2f5fcf', '#b8322a', '#d9a826', '#3f9c4a'];
+
+/** What the viewer can see; enemies out of sight are not drawn. */
+export interface Vision {
+  battalion: (b: Battalion) => boolean;
+  projectile: (p: Projectile) => boolean;
+}
+const ALL_VISIBLE: Vision = { battalion: () => true, projectile: () => true };
 
 const MAX_SOLDIERS = 4000;
 const MAX_BATTALIONS = 300;
@@ -88,13 +95,15 @@ export class ArmyView {
   }
 
   /** Draw the world, interpolating between the previous and current tick. */
-  update(w: World, alpha: number, selected: Set<number>, time: number, camera: THREE.Camera, hovered: number | null = null) {
+  update(w: World, alpha: number, selected: Set<number>, time: number, camera: THREE.Camera, hovered: number | null = null, vis: Vision = ALL_VISIBLE) {
     const counts = new Map<UnitTypeId, number>();
     let rings = 0, banners = 0, bars = 0;
     const now = w.tick - 1 + alpha; // fractional tick being drawn
     const camRight = this.v.setFromMatrixColumn(camera.matrixWorld, 0).clone();
 
     for (const b of w.battalions) {
+      // Enemies out of sight aren't drawn at all.
+      if (!vis.battalion(b)) continue;
       const u = UNIT_TYPES[b.type];
       const meshes = this.meshes.get(b.type)!;
       let n = counts.get(b.type) ?? 0;
@@ -192,6 +201,7 @@ export class ArmyView {
     // Arrows fly in an arc from bow to landing point.
     let arrows = 0;
     for (const a of w.projectiles) {
+      if (!vis.projectile(a)) continue;
       if (now < a.tick0) continue; // not loosed yet (spell volleys are staggered)
       const span = a.tick1 - a.tick0;
       const t = Math.min(1, Math.max(0, (now - a.tick0) / span));

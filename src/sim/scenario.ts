@@ -95,7 +95,8 @@ function placeFortresses(w: World, factions: [Faction, Faction]) {
  * The battle sandbox: a fortress and a full army each. The second side also
  * starts with a farm and a barracks to raid.
  */
-export function setupSandbox(w: World, opts: { reps?: number; orcBase?: boolean; factions?: [Faction, Faction] } = {}) {
+export function setupSandbox(w: World, opts: { reps?: number; orcBase?: boolean; factions?: [Faction, Faction]; fog?: boolean } = {}) {
+  w.fogEnabled = opts.fog ?? false;
   placeFortresses(w, opts.factions ?? ['humans', 'orcs']);
   if (opts.orcBase ?? true) {
     const f = fortressSpot(w, 1);
@@ -110,7 +111,8 @@ export function setupSandbox(w: World, opts: { reps?: number; orcBase?: boolean;
 }
 
 /** A skirmish: a fortress, the hero and a small guard each. Destroy the enemy fortress to win. */
-export function setupSkirmish(w: World, factions: [Faction, Faction] = ['humans', 'orcs']) {
+export function setupSkirmish(w: World, factions: [Faction, Faction] = ['humans', 'orcs'], opts: { fog?: boolean } = {}) {
+  w.fogEnabled = opts.fog ?? true;
   placeFortresses(w, factions);
   for (const owner of [0, 1]) {
     const s = w.map.spawns[owner];
