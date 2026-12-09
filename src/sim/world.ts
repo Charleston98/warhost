@@ -6,6 +6,7 @@ import {
   MAX_QUEUE, nearestOnBuilding, placeBuilding, placementProblem, type Building, type BuildingTypeId, type Player,
 } from './buildings';
 import { counter, UNIT_TYPES, VS_BUILDING, type UnitClass, type UnitTypeId } from './units';
+import { FACTIONS } from './scenario';
 import { castSpell, damageMultiplier, defenseMultiplier, grantXp, hasteMultiplier, isSteadfast, maxHp, useAbility, type Buffs, type Effect } from './heroes';
 
 /** Simulation ticks per second. The sim always advances in whole ticks. */
@@ -536,13 +537,17 @@ export function hurt(w: World, b: Battalion, s: Soldier, damage: number, fromX: 
     b.morale -= (100 / UNIT_TYPES[b.type].soldiers) * 1.3;
     w.players[b.owner].stats.lost++;
     if (attacker && attacker.owner !== b.owner) {
-      w.players[attacker.owner].stats.killed++;
+      const killer = w.players[attacker.owner];
+      killer.stats.killed++;
       const worth = UNIT_TYPES[b.type].cost / UNIT_TYPES[b.type].soldiers;
-      w.players[attacker.owner].power += worth * POWER_PER_COST;
+      killer.power += worth * POWER_PER_COST;
+      killer.resources += worth * (FACTIONS[killer.faction].killBounty ?? 0);
       if (UNIT_TYPES[attacker.type].class === 'hero') grantXp(attacker, worth);
     }
     if (aliveCount(b) === 0) {
       b.deadTick = w.tick;
+      const owner = w.players[b.owner];
+      owner.resources += UNIT_TYPES[b.type].cost * (FACTIONS[owner.faction].refund ?? 0);
       b.path = [];
       b.target = null;
     }

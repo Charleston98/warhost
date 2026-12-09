@@ -1,8 +1,14 @@
 {
-  "rally": { "name": "Rally", "level": 1, "cooldown": 45, "kind": "rally", "radius": 14, "amount": 0.25, "morale": 50, "duration": 12, "desc": "Nearby battalions regain 50 morale and deal 25% more damage for 12 seconds." },
-  "cleave": { "name": "Cleave", "level": 3, "cooldown": 20, "kind": "cleave", "radius": 3.2, "amount": 110, "duration": 0, "desc": "A sweeping blow: 110 damage to every enemy within reach, knocking them down." },
-  "hold_the_line": { "name": "Hold the Line", "level": 5, "cooldown": 90, "kind": "guard", "radius": 14, "amount": 0.5, "duration": 12, "desc": "Nearby battalions take half damage and cannot rout for 12 seconds." },
-  "war_cry": { "name": "War Cry", "level": 1, "cooldown": 45, "kind": "warcry", "radius": 13, "amount": 0.2, "morale": 40, "duration": 12, "desc": "Nearby enemies lose 40 morale; nearby orcs deal 20% more damage for 12 seconds." },
-  "sweep": { "name": "Brutal Sweep", "level": 3, "cooldown": 20, "kind": "cleave", "radius": 3.4, "amount": 120, "duration": 0, "desc": "A huge swing: 120 damage to every enemy within reach, knocking them down." },
-  "frenzy": { "name": "Frenzy", "level": 5, "cooldown": 90, "kind": "frenzy", "radius": 14, "amount": 0.6, "duration": 12, "desc": "Nearby orcs attack 60% faster for 12 seconds." }
+  "rally": {"name": "Rally", "level": 1, "cooldown": 45, "kind": "rally", "radius": 14, "amount": 0.25, "morale": 50, "duration": 12, "desc": "Nearby battalions regain 50 morale and deal 25% more damage for 12 seconds."},
+  "cleave": {"name": "Cleave", "level": 3, "cooldown": 20, "kind": "cleave", "radius": 3.2, "amount": 110, "duration": 0, "desc": "A sweeping blow: 110 damage to every enemy within reach, knocking them down."},
+  "hold_the_line": {"name": "Hold the Line", "level": 5, "cooldown": 90, "kind": "guard", "radius": 14, "amount": 0.5, "duration": 12, "desc": "Nearby battalions take half damage and cannot rout for 12 seconds."},
+  "war_cry": {"name": "War Cry", "level": 1, "cooldown": 45, "kind": "warcry", "radius": 13, "amount": 0.2, "morale": 40, "duration": 12, "desc": "Nearby enemies lose 40 morale; nearby orcs deal 20% more damage for 12 seconds."},
+  "sweep": {"name": "Brutal Sweep", "level": 3, "cooldown": 20, "kind": "cleave", "radius": 3.4, "amount": 120, "duration": 0, "desc": "A huge swing: 120 damage to every enemy within reach, knocking them down."},
+  "frenzy": {"name": "Frenzy", "level": 5, "cooldown": 90, "kind": "frenzy", "radius": 14, "amount": 0.6, "duration": 12, "desc": "Nearby orcs attack 60% faster for 12 seconds."},
+  "shield_wall": {"name": "Shield Wall", "level": 1, "cooldown": 45, "kind": "guard", "radius": 12, "amount": 0.35, "duration": 12, "desc": "Nearby battalions take 35% less damage and cannot rout for 12 seconds."},
+  "quake": {"name": "Hammer Quake", "level": 3, "cooldown": 22, "kind": "cleave", "radius": 4.2, "amount": 95, "duration": 0, "desc": "A hammer blow that shakes the ground: 95 damage to every enemy nearby, knocking them down."},
+  "ancestral_fury": {"name": "Ancestral Fury", "level": 5, "cooldown": 90, "kind": "rally", "radius": 14, "amount": 0.4, "morale": 60, "duration": 12, "desc": "Nearby dwarves regain 60 morale and deal 40% more damage for 12 seconds."},
+  "hawk_eye": {"name": "Hawk's Eye", "level": 1, "cooldown": 45, "kind": "rally", "radius": 16, "amount": 0.25, "morale": 20, "duration": 12, "desc": "Nearby elves deal 25% more damage for 12 seconds."},
+  "thorn_burst": {"name": "Thorn Burst", "level": 3, "cooldown": 20, "kind": "cleave", "radius": 3.8, "amount": 90, "duration": 0, "desc": "Thorns burst from the ground: 90 damage to every enemy nearby, knocking them down."},
+  "mists": {"name": "Mists of the Wood", "level": 5, "cooldown": 90, "kind": "guard", "radius": 14, "amount": 0.5, "duration": 12, "desc": "Nearby elves take half damage and cannot rout for 12 seconds."}
 }

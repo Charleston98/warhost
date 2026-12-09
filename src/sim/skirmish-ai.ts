@@ -1,4 +1,4 @@
-import { BUILDING_TYPES, canTrain, footprint, heroBusy, isComplete, isDestroyed, placementProblem, type Building, type BuildingTypeId } from './buildings';
+import { BUILDING_TYPES, canTrain, footprint, heroBusy, isComplete, isDestroyed, landIncome, placementProblem, type Building, type BuildingTypeId } from './buildings';
 import { abilitiesOf, abilityState, isHero, spellsFor, spellState } from './heroes';
 import { fortressOf, kitOf } from './scenario';
 import { COUNTERS, UNIT_TYPES, type UnitClass, type UnitTypeId } from './units';
@@ -60,6 +60,7 @@ export class SkirmishAi {
 
   tick(w: World) {
     const me = w.players[this.owner];
+    this.bank = () => me.resources;
     if (w.winner !== null || me.defeated) return;
     if (w.tick % this.params.think !== (this.owner * 3) % this.params.think) return;
     const fortress = fortressOf(w, this.owner);
@@ -87,6 +88,9 @@ export class SkirmishAi {
     order.push(k.stables);
     for (let i = 3; i < p.farms; i++) order.push(k.resource);
     if (p.extraBarracks) order.splice(6, 0, k.barracks);
+    // Money piling up: more barracks, to turn it into soldiers faster.
+    const extra = Math.min(2, Math.floor(w.players[this.owner].resources / 1500));
+    for (let i = 0; i < extra; i++) order.push(k.barracks, k.range);
     return order;
   }
 
@@ -128,9 +132,8 @@ export class SkirmishAi {
         const forward = Math.cos(a - toEnemy); // 1 = towards the enemy
         let score: number;
         if (t.kind === 'resource') {
-          // Behind or beside the fortress, well apart from other farms.
-          const gap = farms.length ? Math.min(...farms.map((o) => Math.hypot(o.x - f.x, o.z - f.z))) : 30;
-          score = -forward * 6 + Math.min(gap, 16) - r * 0.2;
+          // Where the land pays best, preferably not on the side facing the enemy.
+          score = landIncome(w, type, f.x, f.z, farms) * 3 - forward * 2 - r * 0.1;
         } else {
           score = forward * 8 - r * 0.3;
         }
@@ -159,6 +162,13 @@ export class SkirmishAi {
   // -------------------------------------------------------------------------
   // Training
 
+  /** The army grows a little with each wave, and when money is piling up. */
+  private maxBattalions() {
+    return this.params.maxBattalions + Math.min(8, 2 * this.wave) + (this.wave === 0 && this.bank() > 1500 ? 2 : 0);
+  }
+
+  private bank = () => 0;
+
   private army(w: World): Battalion[] {
     return w.battalions.filter((b) => b.owner === this.owner && !isDead(b));
   }
@@ -179,7 +189,7 @@ export class SkirmishAi {
     // Keep money for the next building early on.
     const reserve = this.mine(w).length < 4 ? 200 : 0;
     const queued = production.reduce((n, b) => n + b.queue.length, 0);
-    if (army.length + queued >= this.params.maxBattalions) return;
+    if (army.length + queued >= this.maxBattalions()) return;
 
     const gather = this.gatherPoint(w, fortress);
     for (const b of production) {
@@ -265,7 +275,7 @@ export class SkirmishAi {
       const strength = this.strength(army);
       // Later waves wait for a bigger army, but never more than the army cap allows.
       const needed = this.params.waveStrength * (1 + 0.15 * Math.min(this.wave, 4));
-      const full = army.length >= this.params.maxBattalions - 1;
+      const full = army.length >= this.maxBattalions() - 1;
       if (w.tick >= this.params.firstAttack * TICK_RATE && (strength >= needed || full)) {
         this.mode = 'attack';
         this.wave++;

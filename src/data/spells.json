@@ -1,14 +1,176 @@
 {
   "humans": [
-    { "id": "heal", "name": "Healing Light", "cost": 10, "cooldown": 60, "kind": "heal", "radius": 8, "amount": 0.6, "desc": "Your soldiers in the area recover 60% of their health." },
-    { "id": "volley", "name": "Arrow Storm", "cost": 15, "cooldown": 60, "kind": "volley", "radius": 5, "amount": 35, "count": 80, "desc": "80 arrows rain on the area over two seconds. Hits enemies only." },
-    { "id": "inspire", "name": "Banners High", "cost": 15, "cooldown": 90, "kind": "inspire", "radius": 16, "amount": 100, "duration": 20, "desc": "Your battalions in the area are fully rallied and cannot rout for 20 seconds." },
-    { "id": "summon", "name": "Call the Knights", "cost": 30, "cooldown": 180, "kind": "summon", "radius": 3, "unit": "human_knights", "desc": "A battalion of knights rides in at the chosen spot." }
+    {
+      "id": "heal",
+      "name": "Healing Light",
+      "cost": 10,
+      "cooldown": 60,
+      "kind": "heal",
+      "radius": 8,
+      "amount": 0.6,
+      "desc": "Your soldiers in the area recover 60% of their health."
+    },
+    {
+      "id": "volley",
+      "name": "Arrow Storm",
+      "cost": 15,
+      "cooldown": 60,
+      "kind": "volley",
+      "radius": 5,
+      "amount": 35,
+      "count": 80,
+      "desc": "80 arrows rain on the area over two seconds. Hits enemies only."
+    },
+    {
+      "id": "inspire",
+      "name": "Banners High",
+      "cost": 15,
+      "cooldown": 90,
+      "kind": "inspire",
+      "radius": 16,
+      "amount": 100,
+      "duration": 20,
+      "desc": "Your battalions in the area are fully rallied and cannot rout for 20 seconds."
+    },
+    {
+      "id": "summon",
+      "name": "Call the Knights",
+      "cost": 30,
+      "cooldown": 180,
+      "kind": "summon",
+      "radius": 3,
+      "unit": "human_knights",
+      "desc": "A battalion of knights rides in at the chosen spot."
+    }
   ],
   "orcs": [
-    { "id": "heal", "name": "Grisly Feast", "cost": 10, "cooldown": 60, "kind": "heal", "radius": 8, "amount": 0.6, "desc": "Your soldiers in the area recover 60% of their health." },
-    { "id": "volley", "name": "Rain of Fire", "cost": 15, "cooldown": 60, "kind": "volley", "radius": 5, "amount": 45, "count": 60, "desc": "60 burning arrows rain on the area over two seconds. Hits enemies only." },
-    { "id": "terror", "name": "Terror", "cost": 15, "cooldown": 90, "kind": "terror", "radius": 12, "amount": 60, "desc": "Enemies in the area lose 60 morale. Shaken battalions may rout." },
-    { "id": "summon", "name": "Unleash the Wargs", "cost": 30, "cooldown": 180, "kind": "summon", "radius": 3, "unit": "orc_wargs", "desc": "A pack of warg riders bursts out at the chosen spot." }
+    {
+      "id": "heal",
+      "name": "Grisly Feast",
+      "cost": 10,
+      "cooldown": 60,
+      "kind": "heal",
+      "radius": 8,
+      "amount": 0.6,
+      "desc": "Your soldiers in the area recover 60% of their health."
+    },
+    {
+      "id": "volley",
+      "name": "Rain of Fire",
+      "cost": 15,
+      "cooldown": 60,
+      "kind": "volley",
+      "radius": 5,
+      "amount": 45,
+      "count": 60,
+      "desc": "60 burning arrows rain on the area over two seconds. Hits enemies only."
+    },
+    {
+      "id": "terror",
+      "name": "Terror",
+      "cost": 15,
+      "cooldown": 90,
+      "kind": "terror",
+      "radius": 12,
+      "amount": 60,
+      "desc": "Enemies in the area lose 60 morale. Shaken battalions may rout."
+    },
+    {
+      "id": "summon",
+      "name": "Unleash the Wargs",
+      "cost": 30,
+      "cooldown": 180,
+      "kind": "summon",
+      "radius": 3,
+      "unit": "orc_wargs",
+      "desc": "A pack of warg riders bursts out at the chosen spot."
+    }
+  ],
+  "dwarves": [
+    {
+      "id": "heal",
+      "name": "Hearth Brew",
+      "cost": 10,
+      "cooldown": 60,
+      "kind": "heal",
+      "radius": 8,
+      "amount": 0.6,
+      "desc": "Your soldiers in the area recover 60% of their health."
+    },
+    {
+      "id": "volley",
+      "name": "Rockfall",
+      "cost": 15,
+      "cooldown": 60,
+      "kind": "volley",
+      "radius": 5,
+      "amount": 70,
+      "count": 40,
+      "desc": "40 boulders crash down on the area over two seconds. Hits enemies only."
+    },
+    {
+      "id": "inspire",
+      "name": "Oath of Stone",
+      "cost": 15,
+      "cooldown": 90,
+      "kind": "inspire",
+      "radius": 16,
+      "amount": 100,
+      "duration": 20,
+      "desc": "Your battalions in the area are fully rallied and cannot rout for 20 seconds."
+    },
+    {
+      "id": "summon",
+      "name": "Call the Boar Riders",
+      "cost": 30,
+      "cooldown": 180,
+      "kind": "summon",
+      "radius": 3,
+      "unit": "dwarf_boars",
+      "desc": "A battalion of boar riders charges in at the chosen spot."
+    }
+  ],
+  "elves": [
+    {
+      "id": "heal",
+      "name": "Moonwell",
+      "cost": 10,
+      "cooldown": 60,
+      "kind": "heal",
+      "radius": 9,
+      "amount": 0.6,
+      "desc": "Your soldiers in the area recover 60% of their health."
+    },
+    {
+      "id": "volley",
+      "name": "Starfall",
+      "cost": 15,
+      "cooldown": 60,
+      "kind": "volley",
+      "radius": 5,
+      "amount": 35,
+      "count": 80,
+      "desc": "80 shards of starlight rain on the area over two seconds. Hits enemies only."
+    },
+    {
+      "id": "terror",
+      "name": "Eldritch Dread",
+      "cost": 15,
+      "cooldown": 90,
+      "kind": "terror",
+      "radius": 12,
+      "amount": 55,
+      "desc": "Enemies in the area lose 55 morale. Shaken battalions may rout."
+    },
+    {
+      "id": "summon",
+      "name": "Call the Stag Riders",
+      "cost": 30,
+      "cooldown": 180,
+      "kind": "summon",
+      "radius": 3,
+      "unit": "elf_stags",
+      "desc": "A battalion of stag riders bounds in at the chosen spot."
+    }
   ]
 }

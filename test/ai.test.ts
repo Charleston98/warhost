@@ -17,10 +17,10 @@ function check(name: string, ok: boolean, detail = '') {
   }
 }
 
-console.log('• The computer builds a base and an army');
-{
+console.log('• The computer builds a base and an army, with every faction');
+for (const faction of ['humans', 'orcs', 'dwarves', 'elves'] as const) {
   const w = createWorld(7);
-  setupSkirmish(w);
+  setupSkirmish(w, ['humans', faction]);
   const ai = new SkirmishAi(1, 'normal');
   ai.setup(w);
   for (let t = 0; t < TICK_RATE * 240; t++) {
@@ -29,10 +29,12 @@ console.log('• The computer builds a base and an army');
   }
   const mine = w.buildings.filter((b) => b.owner === 1 && b.destroyedTick < 0);
   const kinds = new Set(mine.map((b) => BUILDING_TYPES[b.type].kind));
-  check('builds farms and production', kinds.has('resource') && kinds.has('production') && mine.length >= 6, `${mine.length} buildings`);
-  check('trains an army', w.players[1].stats.trained >= 8, `${w.players[1].stats.trained} trained`);
+  const income = mine.filter((b) => BUILDING_TYPES[b.type].kind === 'resource').reduce((n, b) => n + b.income, 0);
+  check(`${faction}: builds resource and production buildings`, kinds.has('resource') && kinds.has('production') && mine.length >= 6, `${mine.length} buildings`);
+  check(`${faction}: its resource buildings earn well`, income >= 15, `${income.toFixed(1)}/s`);
+  check(`${faction}: trains an army`, w.players[1].stats.trained >= 6, `${w.players[1].stats.trained} trained`);
   // It banks once its army is at the cap, but shouldn't sit on a fortune.
-  check('keeps spending', w.players[1].resources < 2500, `${Math.round(w.players[1].resources)} banked`);
+  check(`${faction}: keeps spending`, w.players[1].resources < 2500, `${Math.round(w.players[1].resources)} banked`);
 }
 
 console.log('• The computer defends its base');

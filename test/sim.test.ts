@@ -7,8 +7,10 @@ import { isBlocked } from '../src/sim/map';
 import { UNIT_TYPES, type UnitTypeId } from '../src/sim/units';
 import { aliveCount, battalionById, CORPSE_TIME, createWorld, flankMultiplier, isDead, isRouting, issue, isMoving, slotOffset, spawnBattalion, stateHash, step, TICK_RATE, type World } from '../src/sim/world';
 import { duel } from './battle';
-import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
-import { fortressOf, fortressSpot, setupSandbox } from '../src/sim/scenario';
+import { BUILDING_TYPES, incomeOf, isComplete, isDestroyed, landIncome, placementProblem, type BuildingTypeId } from '../src/sim/buildings';
+import { FACTIONS, fortressOf, fortressSpot, setupSandbox, setupSkirmish } from '../src/sim/scenario';
+import { ROCK, WOODS } from '../src/sim/map';
+import type { Faction } from '../src/sim/buildings';
 import { addBuilding, buildingById, hpFraction, STARTING_RESOURCES } from '../src/sim/world';
 import { ABILITIES, abilityState, grantXp, LEVEL_XP, maxHp, spellsFor, spellState } from '../src/sim/heroes';
 
@@ -587,6 +589,83 @@ section('Spellbook: power points, costs and effects');
   step(w);
   check('terror breaks shaken enemies', isRouting(victims));
   check('each faction has its own spellbook', spellsFor(w, 1).some((s) => s.id === 'terror') && !spellsFor(w, 0).some((s) => s.id === 'terror'));
+}
+
+// ---------------------------------------------------------------------------
+section('Factions: kits, traits and land');
+{
+  for (const f of Object.keys(FACTIONS) as Faction[]) {
+    const kit = FACTIONS[f];
+    const types = [kit.army.pike, kit.army.sword, kit.army.archer, kit.army.cav, kit.army.hero];
+    check(`${f}: army has one of each class`, types.map((u) => UNIT_TYPES[u].class).join() === 'pike,infantry,archer,cavalry,hero');
+    check(`${f}: fortress builds the kit`, [kit.resource, kit.barracks, kit.range, kit.stables].every((b) => BUILDING_TYPES[kit.fortress].builds.includes(b)));
+    check(`${f}: buildings train the army`, BUILDING_TYPES[kit.barracks].trains.length === 2 && BUILDING_TYPES[kit.range].trains[0] === kit.army.archer && BUILDING_TYPES[kit.stables].trains[0] === kit.army.cav && BUILDING_TYPES[kit.fortress].trains[0] === kit.army.hero);
+    check(`${f}: has a spellbook`, spellsFor({ players: [{ faction: f }] } as unknown as World, 0).length === 4);
+  }
+}
+for (let seed = 1; seed <= 20; seed++) {
+  // Every base has woods and rock close by, the same for both sides.
+  const w = createWorld(seed);
+  setupSkirmish(w, ['dwarves', 'elves']);
+  for (const owner of [0, 1]) {
+    const fort = fortressOf(w, owner)!;
+    let woods = 0, rock = 0;
+    for (let j = 0; j < w.map.size; j++) for (let i = 0; i < w.map.size; i++) {
+      const d = Math.hypot(i + 0.5 - fort.x, j + 0.5 - fort.z);
+      if (d > 42) continue;
+      if (w.map.ground[j * w.map.size + i] === WOODS) woods++;
+      if (w.map.ground[j * w.map.size + i] === ROCK) rock++;
+    }
+    check(`seed ${seed} base ${owner} has woods and rock near`, woods > 40 && rock > 40, `woods ${woods}, rock ${rock}`);
+  }
+}
+{
+  const w = createWorld(3);
+  setupSkirmish(w, ['dwarves', 'elves']);
+  const best = (owner: number, type: BuildingTypeId) => {
+    const fort = fortressOf(w, owner)!;
+    let top = 0;
+    for (let r = 8; r <= 30; r += 2) for (let k = 0; k < 32; k++) {
+      const x = fort.x + Math.cos((k / 32) * Math.PI * 2) * r, z = fort.z + Math.sin((k / 32) * Math.PI * 2) * r;
+      if (!placementProblem(w, owner, type, x, z)) top = Math.max(top, landIncome(w, type, x, z, []));
+    }
+    return top;
+  };
+  check('mines find rich rock near the base', best(0, 'dwarf_mine') > 4, best(0, 'dwarf_mine').toFixed(1));
+  check('groves find rich woods near the base', best(1, 'elf_grove') > 4, best(1, 'elf_grove').toFixed(1));
+  const flat = createWorld(1, 128, { flat: true });
+  addBuilding(flat, 0, 'dwarf_fortress', 20, 64);
+  const mine = addBuilding(flat, 0, 'dwarf_mine', 50, 64);
+  const farm = addBuilding(flat, 0, 'human_farm', 50, 30);
+  check('a mine on open plain earns half rate', Math.abs(mine.income - BUILDING_TYPES.dwarf_mine.income / 2) < 0.6, mine.income.toFixed(2));
+  check('a farm on open plain earns the most', Math.abs(farm.income - BUILDING_TYPES.human_farm.income) < 0.01);
+}
+{
+  // Orc kills pay resources; elves get part of a lost battalion back.
+  const w = createWorld(1, 128, { flat: true });
+  w.players[0].faction = 'orcs';
+  w.players[1].faction = 'elves';
+  const orcs = spawnBattalion(w, 0, 'orc_warriors', 50, 64, 0);
+  const elves = spawnBattalion(w, 1, 'elf_archers', 53, 64, Math.PI);
+  const r0 = w.players[0].resources, r1 = w.players[1].resources;
+  issue(w, { type: 'attack', owner: 0, battalions: [orcs.id], target: elves.id });
+  for (let k = 0; k < TICK_RATE * 60 && !isDead(elves); k++) {
+    step(w);
+    if (isRouting(elves)) elves.routTicks = 0; // fight to the last
+  }
+  const kills = w.players[0].stats.killed;
+  const bounty = (UNIT_TYPES.elf_archers.cost / UNIT_TYPES.elf_archers.soldiers) * FACTIONS.orcs.killBounty! * kills;
+  check('orc kills pay resources', kills > 0 && Math.abs(w.players[0].resources - r0 - bounty) < 0.01, `${(w.players[0].resources - r0).toFixed(1)} vs ${bounty.toFixed(1)}`);
+  check('a wiped-out elven battalion refunds part of its cost', isDead(elves) && Math.abs(w.players[1].resources - r1 - UNIT_TYPES.elf_archers.cost * FACTIONS.elves.refund!) < 0.01, `${(w.players[1].resources - r1).toFixed(1)}`);
+}
+{
+  // The elven hero fights with a bow.
+  const w = createWorld(1, 128, { flat: true });
+  const hero = spawnBattalion(w, 0, 'elf_warden', 40, 64, 0);
+  const prey = spawnBattalion(w, 1, 'orc_warriors', 62, 64, Math.PI);
+  issue(w, { type: 'attack', owner: 0, battalions: [hero.id], target: prey.id });
+  for (let k = 0; k < TICK_RATE * 1.5; k++) step(w);
+  check('the elven warden shoots from range', hpFraction(prey) < 1 && Math.hypot(hero.x - prey.x, hero.z - prey.z) > 15, `hp ${hpFraction(prey).toFixed(2)}, gap ${Math.hypot(hero.x - prey.x, hero.z - prey.z).toFixed(1)}`);
 }
 
 // ---------------------------------------------------------------------------

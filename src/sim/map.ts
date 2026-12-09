@@ -14,12 +14,16 @@ export interface Obstacle {
  * The battlefield. World units: 1 unit = 1 grid cell. x runs east, z runs south.
  * Cell (i, j) covers [i, i+1] x [j, j+1].
  */
+export const OPEN = 0, WOODS = 1, ROCK = 2;
+
 export interface GameMap {
   size: number;
   /** Vertex heights, (size+1) x (size+1). */
   heights: Float32Array;
   /** 1 if the cell is impassable (cliff, rock, tree). size x size. */
   blocked: Uint8Array;
+  /** What each cell is: open ground, woods, or rock (cliffs and boulders). Buildings don't change it. */
+  ground: Uint8Array;
   obstacles: Obstacle[];
   /** Areas kept clear for each side's starting army. */
   spawns: { x: number; z: number }[];
@@ -99,6 +103,7 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
   }
 
   const blocked = new Uint8Array(size * size);
+  const ground = new Uint8Array(size * size);
   const obstacles: Obstacle[] = [];
   for (let j = 0; j < size; j++) {
     for (let i = 0; i < size; i++) {
@@ -108,6 +113,7 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
       const edge = Math.min(i, j, size - 1 - i, size - 1 - j);
       if (edge < 2 || slope > 1.6) {
         blocked[j * size + i] = 1;
+        ground[j * size + i] = ROCK;
         continue;
       }
       // Keep the spawns and a road between them clear of trees and rocks.
@@ -115,18 +121,45 @@ export function generateMap(seed: number, size = 128, opts: MapOptions = {}): Ga
       const f = forest(i / size, j / size);
       if (f > 0.66 && rng.next() < 0.55) {
         blocked[j * size + i] = 1;
+        ground[j * size + i] = WOODS;
         obstacles.push({ kind: 'tree', x: cx + rng.range(-0.2, 0.2), z: cz + rng.range(-0.2, 0.2), scale: rng.range(0.8, 1.3), rot: rng.range(0, Math.PI * 2) });
       } else if (slope > 1.0 && rng.next() < 0.25) {
         blocked[j * size + i] = 1;
+        ground[j * size + i] = ROCK;
         obstacles.push({ kind: 'rock', x: cx, z: cz, scale: rng.range(0.6, 1.1), rot: rng.range(0, Math.PI * 2) });
       } else if (rng.next() < 0.004) {
         // Lone rocks scattered on open ground.
         blocked[j * size + i] = 1;
+        ground[j * size + i] = ROCK;
         obstacles.push({ kind: 'rock', x: cx, z: cz, scale: rng.range(0.5, 0.9), rot: rng.range(0, Math.PI * 2) });
       }
     }
   }
-  return { size, heights, blocked, obstacles, spawns };
+  // Every base gets the same resources close by, so any faction can start
+  // anywhere: a wood on one flank (for elven groves) and an outcrop of rock
+  // on the other (for dwarven mines).
+  if (!opts.flat) {
+    for (const sp of spawns) {
+      const back = sp.x < size / 2 ? -1 : 1;
+      const patches: [number, number, 'tree' | 'rock'][] = [
+        [sp.x + back * 4, sp.z + 31, 'tree'],
+        [sp.x + back * 4, sp.z - 31, 'rock'],
+      ];
+      for (const [px, pz, kind] of patches) {
+        for (let j = Math.floor(pz - 7); j <= pz + 7; j++) {
+          for (let i = Math.floor(px - 9); i <= px + 9; i++) {
+            if (i < 3 || j < 3 || i >= size - 3 || j >= size - 3) continue;
+            const d = Math.hypot((i + 0.5 - px) / 9, (j + 0.5 - pz) / 7);
+            if (d > 1 || blocked[j * size + i] || rng.next() > 0.85 - d * 0.3) continue;
+            blocked[j * size + i] = 1;
+            ground[j * size + i] = kind === 'tree' ? WOODS : ROCK;
+            obstacles.push({ kind, x: i + 0.5 + rng.range(-0.2, 0.2), z: j + 0.5 + rng.range(-0.2, 0.2), scale: kind === 'tree' ? rng.range(0.8, 1.3) : rng.range(0.7, 1.2), rot: rng.range(0, Math.PI * 2) });
+          }
+        }
+      }
+    }
+  }
+  return { size, heights, blocked, ground, obstacles, spawns };
 }
 
 /** Bilinear terrain height at a world position. */

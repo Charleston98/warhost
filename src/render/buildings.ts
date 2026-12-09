@@ -125,6 +125,113 @@ function parts(type: BuildingTypeId): Part[] {
       p.push([box(6.2, 0.1, 0.1, 0, 0.6, 3.1), WOOD], [box(6.2, 0.1, 0.1, 0, 0.3, 3.1), WOOD]);
       return p;
     }
+    case 'dwarf_fortress': {
+      // A squat stone hall dug into the hill, with square towers and a great door.
+      const p: Part[] = [
+        [box(8.6, 1.4, 8.6, 0, -0.6), DARK_STONE],
+        [box(6.2, 3.6, 6.2), STONE],
+        [box(6.6, 0.6, 6.6, 0, 3.6), DARK_STONE],
+        [box(3.8, 1.6, 3.8, 0, 4.2), STONE],
+        [roof(4.2, 4.2, 1.6, 0, 5.8), 'team'],
+        [box(0.6, 2.6, 2.2, 3.2, 0), '#3a2a1c'], // great door
+        [box(0.7, 0.4, 2.8, 3.3, 2.6), '#c9a24a'],
+        [cyl(0.4, 2.2, -1.6, 5.8, 1.6, 6), DARK_STONE], // chimney
+      ];
+      for (const [x, z] of [[3.6, 3.6], [3.6, -3.6], [-3.6, 3.6], [-3.6, -3.6]]) {
+        p.push([box(1.8, 4.6, 1.8, x, 0, z), STONE], [box(2.1, 0.5, 2.1, x, 4.6, z), 'team']);
+      }
+      return p;
+    }
+    case 'dwarf_mine':
+      return [
+        [new THREE.DodecahedronGeometry(1.9, 0).scale(1.1, 0.8, 1.1).translate(-0.5, 0.8, 0), '#7b766c'],
+        [box(0.8, 1.4, 1.4, 1.2, 0, 0), '#1b1712'], // shaft
+        [box(0.2, 1.6, 0.2, 1.6, 0, 0.8), WOOD],
+        [box(0.2, 1.6, 0.2, 1.6, 0, -0.8), WOOD],
+        [box(0.25, 0.22, 1.9, 1.6, 1.5, 0), WOOD],
+        [box(0.6, 0.5, 0.7, 1.7, 0, -1.5), '#5b4a36'], // cart
+        [box(0.5, 0.25, 0.6, 1.7, 0.5, -1.5), '#9a958a'],
+        [box(0.05, 0.6, 0.8, 0.4, 2.1, 0), 'team'],
+      ];
+    case 'dwarf_barracks':
+      return [
+        [box(6, 0.5, 6, 0, -0.35), DARK_STONE],
+        [box(5.2, 2.4, 3.8), STONE],
+        [box(5.6, 0.5, 4.2, 0, 2.4), 'team'],
+        [box(0.25, 1.7, 1.3, 2.65, 0), '#3a2a1c'],
+        [box(0.4, 1.2, 0.4, 2.7, 0, 2.3), '#7d7d80'], // anvil
+      ];
+    case 'dwarf_range': {
+      const p: Part[] = [
+        [box(6, 0.25, 6, 0, -0.1), '#7a7466'],
+        [box(2.6, 2.2, 2.6, -1.4, 0, -1.4), STONE],
+        [box(2.9, 0.4, 2.9, -1.4, 2.2, -1.4), 'team'],
+      ];
+      for (const z of [-0.4, 1.4]) p.push([box(0.3, 1.2, 1, 2.3, 0, z), '#6b5236'], [box(0.32, 0.5, 0.5, 2.3, 0.6, z), '#e8e2d0']);
+      return p;
+    }
+    case 'dwarf_pens': {
+      const p: Part[] = [
+        [box(7, 0.2, 7, 0, -0.1), '#6e5a40'],
+        [box(3.4, 2, 2.8, -1.4, 0, -1.6), STONE],
+        [roof(3.8, 3.2, 1.2, -1.4, 2, -1.6), 'team'],
+      ];
+      for (let k = 0; k < 6; k++) p.push([box(0.2, 1.0, 0.2, -3 + k * 1.2, 0, 3.1), DARK_WOOD]);
+      p.push([box(6.2, 0.15, 0.15, 0, 0.7, 3.1), DARK_WOOD]);
+      return p;
+    }
+    case 'elf_fortress': {
+      // A great tree with halls in its branches.
+      const p: Part[] = [
+        [cyl(4.2, 0.4, 0, -0.2, 0, 12), '#7f8f5a'],
+        [cyl(1.5, 7, 0, 0, 0, 8), '#7a5a3c'],
+        [cone(4.2, 3.6, 0, 6, 0, 8), '#3f7a46'],
+        [cone(3.4, 3, 0, 8, 0, 8), '#4b8a52'],
+        [cone(2.2, 2.4, 0, 10, 0, 8), '#5a9a5e'],
+        [cyl(2.9, 0.3, 0, 3.4, 0, 10), '#d8c9a0'], // platform
+        [box(1.2, 2.3, 1.6, 2.1, 0, 0), '#e8dcc0'], // gate
+        [cone(1.0, 0.8, 2.1, 2.3, 0, 4), 'team'],
+      ];
+      for (const [x, z] of [[3.2, 3.2], [3.2, -3.2], [-3.2, 3.2], [-3.2, -3.2]]) {
+        p.push([cyl(0.35, 3.8, x, 0, z, 6), '#e8dcc0'], [cone(0.7, 1.4, x, 3.8, z, 6), 'team']);
+      }
+      return p;
+    }
+    case 'elf_grove': {
+      const p: Part[] = [[cyl(1.9, 0.15, 0, -0.05, 0, 10), '#7f8f5a'], [cyl(0.5, 1.4, 0, 0, 0, 6), '#e8dcc0'], [cone(0.8, 0.8, 0, 1.4, 0, 6), 'team']];
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + 0.4;
+        p.push([cyl(0.1, 0.7, Math.cos(a) * 1.5, 0, Math.sin(a) * 1.5, 5), '#6b4a2b'], [cone(0.45, 1.1, Math.cos(a) * 1.5, 0.6, Math.sin(a) * 1.5, 6), '#4b8a52']);
+      }
+      return p;
+    }
+    case 'elf_barracks':
+      return [
+        [box(6, 0.3, 6, 0, -0.2), '#cfc5a6'],
+        [box(4.8, 2.4, 3), '#e8dcc0'],
+        [roof(5.6, 3.8, 2.4, 0, 2.4), 'team'],
+        [box(0.2, 1.9, 1.1, 2.45, 0), '#7a5a3c'],
+        [cyl(0.15, 2.8, 2.6, 0, 1.6, 6), '#e8dcc0'],
+        [cyl(0.15, 2.8, 2.6, 0, -1.6, 6), '#e8dcc0'],
+      ];
+    case 'elf_range': {
+      const p: Part[] = [[box(6, 0.2, 6, 0, -0.1), '#8d9a5a']];
+      for (const [x, z] of [[-1.6, -1.6], [-1.6, 1.4]]) p.push([cyl(0.08, 2.2, x, 0, z, 4), '#e8dcc0'], [cone(1.3, 0.8, x, 2.2, z, 6), 'team']);
+      for (const z of [-1.8, 0, 1.8]) p.push([cyl(0.06, 1.3, 2.4, 0, z, 4), '#7a5a3c'], [cyl(0.45, 0.1, 2.4, 1.0, z, 10), '#f2efe6']);
+      return p;
+    }
+    case 'elf_run': {
+      const p: Part[] = [
+        [box(7, 0.2, 7, 0, -0.1), '#7f8f5a'],
+        [cyl(0.2, 3, 2.9, 0, 1.4, 6), '#e8dcc0'],
+        [cyl(0.2, 3, 2.9, 0, -1.4, 6), '#e8dcc0'],
+        [box(0.3, 0.3, 3.2, 2.9, 3, 0), 'team'], // arch
+        [box(3, 2, 2.4, -1.6, 0, -1.6), '#e8dcc0'],
+        [roof(3.4, 2.8, 1.4, -1.6, 2, -1.6), 'team'],
+      ];
+      for (let k = 0; k < 5; k++) p.push([cyl(0.08, 0.9, -3 + k * 1.3, 0, 3.1, 4), '#7a5a3c']);
+      return p;
+    }
     case 'orc_den':
       return [
         [new THREE.DodecahedronGeometry(3.2, 0).scale(1.1, 0.75, 1.1).translate(-0.6, 1.2, 0), '#5f5a52'],

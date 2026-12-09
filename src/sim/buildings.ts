@@ -1,5 +1,5 @@
 import data from '../data/buildings.json';
-import { heightAt } from './map';
+import { heightAt, ROCK, WOODS, type GameMap } from './map';
 import type { Point } from './pathfinding';
 import { UNIT_TYPES, type UnitTypeId } from './units';
 import type { World } from './world';
@@ -20,6 +20,8 @@ export interface BuildingType {
   income: number;
   /** Resource buildings: radius of land they draw on. */
   incomeRadius?: number;
+  /** What land pays: open fields (farms), woods (groves) or rock (mines). */
+  incomeFrom?: 'open' | 'trees' | 'rock';
   /** New buildings may be placed within this distance of this one's centre. */
   buildRadius: number;
   trains: UnitTypeId[];
@@ -66,7 +68,7 @@ export interface Building {
   destroyedTick: number;
 }
 
-export type Faction = 'humans' | 'orcs';
+export type Faction = 'humans' | 'orcs' | 'dwarves' | 'elves';
 
 export interface PlayerStats {
   trained: number;
@@ -184,11 +186,51 @@ export function doorPoint(b: Building): Point {
   return { x: b.x + Math.cos(b.door) * d, z: b.z + Math.sin(b.door) * d };
 }
 
+/** Does this cell pay a resource building that draws on `from`? */
+function paysOut(map: GameMap, i: number, j: number, from: 'open' | 'trees' | 'rock'): boolean {
+  const k = j * map.size + i;
+  if (from === 'open') return !map.blocked[k];
+  // Woods and rock pay even though they're impassable; a building on top of them doesn't.
+  return map.ground[k] === (from === 'trees' ? WOODS : ROCK);
+}
+
 /**
- * Income for every building. A resource building earns its full rate only
- * with open land all around it; land is shared with neighbouring resource
- * buildings (each point goes to the nearest one).
+ * Income a resource building of `type` would earn at (x, z), sharing land with
+ * the given neighbours (each piece of land goes to the nearest one).
  */
+export function landIncome(w: World, type: BuildingTypeId, x: number, z: number, neighbours: { x: number; z: number }[], self?: Building): number {
+  const t = BUILDING_TYPES[type];
+  const r = t.incomeRadius!, from = t.incomeFrom ?? 'open', s = w.map.size;
+  const f = self ?? footprint(type, x, z);
+  const cx = self ? self.x : f.x, cz = self ? self.z : f.z;
+  const n = t.size, i0 = self ? self.i0 : (f as { i0: number }).i0, j0 = self ? self.j0 : (f as { j0: number }).j0;
+  let total = 0, open = 0, special = 0;
+  for (let dz = -r; dz <= r; dz++) {
+    for (let dx = -r; dx <= r; dx++) {
+      if (dx * dx + dz * dz > r * r) continue;
+      total++;
+      const px = cx + dx, pz = cz + dz;
+      if (px >= i0 && px <= i0 + n && pz >= j0 && pz <= j0 + n) {
+        open++; // its own grounds
+        continue;
+      }
+      const i = Math.floor(px), j = Math.floor(pz);
+      if (i < 0 || j < 0 || i >= s || j >= s) continue;
+      // A building standing on the land takes it (unless it's the one being measured).
+      if (w.map.blocked[j * s + i] && w.buildings.some((o) => o !== self && !isDestroyed(o) && insideFootprint(o, px, pz, 0))) continue;
+      const d = Math.hypot(dx, dz);
+      if (neighbours.some((o) => Math.hypot(o.x - px, o.z - pz) < d)) continue;
+      if (from !== 'open' && paysOut(w.map, i, j, from)) special++;
+      else if (!w.map.blocked[j * s + i]) open++;
+    }
+  }
+  if (from === 'open') return t.income * (open / total);
+  // Mines and groves earn half rate from open ground and the rest from rock
+  // or woods nearby: about a third of the circle being rock or woods is enough.
+  return t.income * Math.min(1, (0.5 * open) / total + special / (total * 0.33));
+}
+
+/** Income for every building: fortresses earn a fixed trickle, resource buildings by their land. */
 export function recomputeIncome(w: World) {
   const resource = w.buildings.filter((b) => !isDestroyed(b) && BUILDING_TYPES[b.type].kind === 'resource');
   for (const b of w.buildings) {
@@ -196,28 +238,11 @@ export function recomputeIncome(w: World) {
     if (t.kind === 'fortress') b.income = t.income;
     else if (t.kind !== 'resource') b.income = 0;
   }
-  const s = w.map.size;
   for (const b of resource) {
-    const t = BUILDING_TYPES[b.type];
-    const r = t.incomeRadius!;
-    let total = 0, mine = 0;
-    for (let dz = -r; dz <= r; dz++) {
-      for (let dx = -r; dx <= r; dx++) {
-        if (dx * dx + dz * dz > r * r) continue;
-        total++;
-        const x = b.x + dx, z = b.z + dz;
-        if (insideFootprint(b, x, z, 0.01)) {
-          mine++; // its own fields
-          continue;
-        }
-        const i = Math.floor(x), j = Math.floor(z);
-        if (i < 0 || j < 0 || i >= s || j >= s || w.map.blocked[j * s + i]) continue;
-        const d = Math.hypot(dx, dz);
-        if (resource.some((o) => o !== b && Math.hypot(o.x - x, o.z - z) < d)) continue;
-        mine++;
-      }
-    }
-    b.income = t.income * (mine / total);
+    const from = BUILDING_TYPES[b.type].incomeFrom ?? 'open';
+    // Land is shared only with resource buildings that draw on the same kind.
+    const rivals = resource.filter((o) => o !== b && (BUILDING_TYPES[o.type].incomeFrom ?? 'open') === from);
+    b.income = landIncome(w, b.type, b.x, b.z, rivals, b);
   }
 }
 

@@ -3,6 +3,13 @@ import type { UnitTypeId } from './units';
 import { addBuilding, spawnBattalion, type World } from './world';
 
 export interface FactionKit {
+  name: string;
+  /** One line for the menu. */
+  blurb: string;
+  /** Orcs: share of a slain enemy soldier's cost paid to the killer. */
+  killBounty?: number;
+  /** Elves: share of a battalion's cost refunded when it is wiped out. */
+  refund?: number;
   fortress: BuildingTypeId;
   resource: BuildingTypeId;
   barracks: BuildingTypeId;
@@ -13,12 +20,30 @@ export interface FactionKit {
 
 export const FACTIONS: Record<Faction, FactionKit> = {
   humans: {
+    name: 'Humans',
+    blurb: 'Balanced all-rounders. Farms earn more.',
     fortress: 'human_fortress', resource: 'human_farm', barracks: 'human_barracks', range: 'human_range', stables: 'human_stables',
     army: { pike: 'human_spearmen', sword: 'human_swordsmen', archer: 'human_archers', cav: 'human_knights', hero: 'human_captain' },
   },
   orcs: {
+    name: 'Orcs',
+    blurb: 'Cheap and aggressive. Every kill pays.',
+    killBounty: 0.3,
     fortress: 'orc_fortress', resource: 'orc_slaughterhouse', barracks: 'orc_pit', range: 'orc_range', stables: 'orc_den',
     army: { pike: 'orc_pikes', sword: 'orc_warriors', archer: 'orc_archers', cav: 'orc_wargs', hero: 'orc_warchief' },
+  },
+  dwarves: {
+    name: 'Dwarves',
+    blurb: 'Few, slow and very tough. Mines earn from rock.',
+    fortress: 'dwarf_fortress', resource: 'dwarf_mine', barracks: 'dwarf_barracks', range: 'dwarf_range', stables: 'dwarf_pens',
+    army: { pike: 'dwarf_halberds', sword: 'dwarf_axes', archer: 'dwarf_crossbows', cav: 'dwarf_boars', hero: 'dwarf_thane' },
+  },
+  elves: {
+    name: 'Elves',
+    blurb: 'Fast, fragile, deadly bows. Groves earn from woods; lost battalions refund a quarter.',
+    refund: 0.3,
+    fortress: 'elf_fortress', resource: 'elf_grove', barracks: 'elf_barracks', range: 'elf_range', stables: 'elf_run',
+    army: { pike: 'elf_spears', sword: 'elf_blades', archer: 'elf_archers', cav: 'elf_stags', hero: 'elf_warden' },
   },
 };
 

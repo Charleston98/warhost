@@ -1,5 +1,6 @@
 import abilityData from '../data/abilities.json';
 import spellData from '../data/spells.json';
+import type { Faction } from './buildings';
 import { isBlocked } from './map';
 import { UNIT_TYPES, type UnitTypeId } from './units';
 import {
@@ -46,7 +47,7 @@ export interface Spell {
 }
 
 export const ABILITIES = abilityData as Record<string, Ability>;
-export const SPELLS = spellData as Record<'humans' | 'orcs', Spell[]>;
+export const SPELLS = spellData as Record<Faction, Spell[]>;
 
 /** Experience needed to reach each level (index = level - 1). */
 export const LEVEL_XP = [0, 150, 400, 800, 1400];
