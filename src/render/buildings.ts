@@ -262,15 +262,15 @@ export class BuildingView {
   private ghost: THREE.Mesh;
 
   constructor() {
-    this.outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#b8ff7a', depthTest: false }));
+    this.outline = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#ffd66b', depthTest: false }));
     this.outline.renderOrder = 5;
     this.outline.visible = false;
 
     this.rallyFlag = new THREE.Group();
     this.rallyFlag.add(new THREE.Mesh(cyl(0.05, 2.2, 0, 0, 0, 4), new THREE.MeshBasicMaterial({ color: '#4f3a24' })));
-    this.rallyFlag.add(new THREE.Mesh(box(0.05, 0.6, 0.9, 0, 1.5, 0.45), new THREE.MeshBasicMaterial({ color: '#b8ff7a' })));
+    this.rallyFlag.add(new THREE.Mesh(box(0.05, 0.6, 0.9, 0, 1.5, 0.45), new THREE.MeshBasicMaterial({ color: '#ffd66b' })));
     this.rallyFlag.visible = false;
-    this.rallyLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#b8ff7a', dashSize: 0.6, gapSize: 0.4, depthTest: false }));
+    this.rallyLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#ffd66b', dashSize: 0.6, gapSize: 0.4, depthTest: false }));
     this.rallyLine.visible = false;
 
     const plane = new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0);

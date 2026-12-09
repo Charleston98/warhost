@@ -2,14 +2,15 @@ import { abilitiesOf, abilityState, isHero, LEVEL_XP, MAX_LEVEL, spellsFor, spel
 import { UNIT_TYPES } from '../sim/units';
 import { hpFraction, isDead, issue, TICK_RATE, type Battalion, type World } from '../sim/world';
 import type { Input } from '../render/input';
+import { ABILITIES } from '../sim/heroes';
+import { abilityIcon, esc, heroPortrait, icon, spellIcon } from './icons';
 
-const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const secs = (ticks: number) => Math.ceil(Math.max(0, ticks) / TICK_RATE);
 
 /**
- * Bottom-left: your hero (click to select and centre on them) and the
- * spellbook, paid for with power points earned from kills. When a hero is
- * selected, its level, experience and abilities show in the hero panel.
+ * Bottom right: the spellbook, paid for in power points earned from kills,
+ * and a button for your hero. When a hero is selected its portrait, level and
+ * abilities appear in the hero panel beside the selection card.
  */
 export class Spellbook {
   private book: HTMLDivElement;
@@ -21,9 +22,12 @@ export class Spellbook {
   constructor(private world: World, private player: number, private input: Input) {
     this.book = document.createElement('div');
     this.book.id = 'spellbook';
+    this.book.className = 'plaque dark';
     this.heroPanel = document.createElement('div');
     this.heroPanel.id = 'hero-panel';
-    document.body.append(this.book, this.heroPanel);
+    this.heroPanel.className = 'plaque dark';
+    document.getElementById('context')!.prepend(this.heroPanel);
+    document.body.append(this.book);
 
     // Act on mousedown: these redraw as cooldowns tick, which would swallow clicks.
     this.book.addEventListener('mousedown', (e) => {
@@ -69,19 +73,20 @@ export class Spellbook {
     ]);
     if (bookSig !== this.lastBook) {
       this.lastBook = bookSig;
-      let html = '';
+      let html = `<div class="top"><h3>Spellbook</h3><div class="power" data-tip="${esc('<b>Power points</b><p>Earned by defeating enemy soldiers. Spend them on spells.</p>')}"><img src="${icon('h-power')}" alt="">${Math.floor(p.power)}</div></div>`;
       if (hero) {
         const u = UNIT_TYPES[hero.type];
-        html += `<button class="hero-btn" data-act="hero" aria-label="Select ${esc(u.name)}">${esc(u.name.split(',')[0])} <span>level ${hero.level} · ${Math.round(hpFraction(hero) * 100)}%</span></button>`;
+        html += `<button class="heroline" data-act="hero" aria-label="Select ${esc(u.name)}"><span class="portrait"><img src="${heroPortrait(hero.type)}" alt=""><span class="lvl">${hero.level}</span></span><span><b>${esc(u.name.split(',')[0])}</b><span>${Math.round(hpFraction(hero) * 100)}% health</span></span></button>`;
       } else {
-        html += `<div class="no-hero">No hero on the field · train one at your fortress</div>`;
+        html += `<div class="none">No hero in the field. Train one at your fortress.</div>`;
       }
-      html += `<div class="power"><b>✦ ${Math.floor(p.power)}</b> power</div><div class="spells">`;
+      html += '<div class="seals">';
       for (const s of spells) {
         const state = spellState(w, this.player, s);
         const cd = secs((p.spellReady[s.id] ?? 0) - w.tick);
         const aiming = this.input.casting?.id === s.id;
-        html += `<button data-act="spell" data-id="${s.id}" class="${aiming ? 'aiming' : ''}" ${state === 'ready' ? '' : 'disabled'} aria-label="${esc(s.name)}, ${s.cost} power" title="${esc(s.desc)}">${esc(s.name)}<span>${state === 'cooldown' ? `${cd}s` : `✦ ${s.cost}`}</span></button>`;
+        const tip = `<b>${esc(s.name)}</b><p>${esc(s.desc)}</p><div class="stats"><span class="${state === 'cost' ? 'bad' : ''}">Costs <b>${s.cost}</b> power</span><span>Recharge <b>${s.cooldown}s</b></span></div>`;
+        html += `<button class="seal ${aiming ? 'aiming' : ''}" data-act="spell" data-id="${s.id}" ${state === 'ready' ? '' : 'disabled'} aria-label="${esc(s.name)}, ${s.cost} power" data-tip="${esc(tip)}"><img src="${spellIcon(s.kind)}" alt="">${state === 'cooldown' ? `<span class="cd">${cd}</span>` : ''}<span class="s">${s.cost}</span></button>`;
       }
       html += '</div>';
       this.book.innerHTML = html;
@@ -103,12 +108,17 @@ export class Spellbook {
     const next = sel.level < MAX_LEVEL ? LEVEL_XP[sel.level] : null;
     const prev = LEVEL_XP[sel.level - 1];
     const xpPct = next === null ? 100 : Math.round(((sel.xp - prev) / (next - prev)) * 100);
-    let html = `<div class="head"><b>${esc(u.name)}</b><span class="hp">Level ${sel.level} · ${Math.round(hpFraction(sel) * 100)}% health</span></div>`;
-    html += `<div class="xp" title="${next === null ? 'Highest level' : `${Math.floor(sel.xp)} / ${next} experience`}"><i style="width:${xpPct}%"></i></div><div class="buttons">`;
+    const hp = hpFraction(sel);
+    let html = `<div class="hero-head"><span class="portrait"><img src="${heroPortrait(sel.type)}" alt=""><span class="lvl">${sel.level}</span></span>`;
+    html += `<div class="meta"><div class="name">${esc(u.name)}</div><div class="bar" title="Health"><i class="${hp < 0.3 ? 'low' : hp < 0.6 ? 'mid' : ''}" style="width:${Math.round(hp * 100)}%"></i></div>`;
+    html += `<div class="bar xpbar" data-tip="${esc(next === null ? '<b>Highest level</b>' : `<b>Experience</b><p>${Math.floor(sel.xp)} / ${next} to level ${sel.level + 1}. Earned by defeating enemies.</p>`)}"><i class="xp" style="width:${xpPct}%"></i></div></div></div>`;
+    html += '<div class="seals">';
     abilities.forEach((a, i) => {
       const state = abilityState(w, sel, i);
-      const label = state === 'locked' ? `Level ${a.level}` : state === 'cooldown' ? `${secs(sel.abilityReady[i] - w.tick)}s` : `key ${i + 1}`;
-      html += `<button data-act="ability" data-index="${i}" ${state === 'ready' ? '' : 'disabled'} aria-label="${esc(a.name)}" title="${esc(a.desc)}">${esc(a.name)}<span>${label}</span></button>`;
+      const id = u.abilities![i];
+      const tip = `<b>${esc(a.name)}</b><p>${esc(a.desc)}</p><div class="stats"><span>Unlocks at level <b>${a.level}</b></span><span>Recharge <b>${a.cooldown}s</b></span></div>`;
+      const over = state === 'locked' ? `<span class="cd lock"><img src="${icon('h-lock')}" alt=""></span>` : state === 'cooldown' ? `<span class="cd">${secs(sel.abilityReady[i] - w.tick)}</span>` : '';
+      html += `<button class="seal" data-act="ability" data-index="${i}" ${state === 'ready' ? '' : 'disabled'} aria-label="${esc(a.name)}" data-tip="${esc(tip)}"><img src="${abilityIcon(id, ABILITIES[id].kind)}" alt="">${over}<span class="t">${esc(a.name)}</span><span class="s"><span class="kbd">${i + 1}</span></span></button>`;
     });
     html += '</div>';
     this.heroPanel.innerHTML = html;

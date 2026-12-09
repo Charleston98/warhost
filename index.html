@@ -3,21 +3,29 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Warhost</title>
+    <title>War of the Realms</title>
+    <link rel="icon" type="image/svg+xml" href="./kit/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="./kit/favicon-32.png" />
+    <link rel="apple-touch-icon" href="./kit/favicon-180.png" />
+    <meta name="description" content="A real-time strategy game of battalions, heroes and spells, played in your browser." />
     <link rel="stylesheet" href="./src/style.css" />
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="hud">
-      <div class="title">Warhost <span id="build"></span></div>
-      <div id="selection">No battalions selected</div>
+    <div id="hud" class="plaque">
+      <div class="title">War of the Realms <span id="build"></span></div>
       <div id="stats"></div>
-      <div class="buttons"><button id="ai" class="sandbox-only"></button><button id="reset" class="sandbox-only">Reset battle</button><button id="menu">Menu (P)</button></div>
+      <div class="buttons">
+        <button id="menu" class="btn btn--leather">Menu (P)</button>
+        <button id="ai" class="btn btn--leather sandbox-only"></button>
+        <button id="reset" class="btn btn--leather sandbox-only">Reset</button>
+      </div>
     </div>
+    <div id="context"></div>
     <div id="help">
-      <b>Left click / drag</b> select · <b>Shift</b> add · <b>⌘A</b> select all ·
-      <b>Right click</b> move / attack · <b>Right drag</b> move and face · <b>H</b> halt · <b>Space</b> centre / home ·
-      <b>WASD</b> / screen edge pan · <b>Q E</b> or middle drag rotate · <b>Wheel</b> zoom
+      <kbd>Click</kbd> / drag select · <kbd>Shift</kbd> add · <kbd>⌘A</kbd> all ·
+      <kbd>Right click</kbd> move or attack · drag to face · <kbd>H</kbd> halt · <kbd>Space</kbd> home ·
+      <kbd>WASD</kbd> pan · <kbd>Q</kbd><kbd>E</kbd> rotate · <kbd>Wheel</kbd> zoom
     </div>
     <script type="module" src="./src/main.ts"></script>
   </body>

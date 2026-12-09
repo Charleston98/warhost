@@ -40,7 +40,7 @@ export const FACTIONS: Record<Faction, FactionKit> = {
   },
   elves: {
     name: 'Elves',
-    blurb: 'Fast, fragile, deadly bows. Groves earn from woods; lost battalions refund a quarter.',
+    blurb: 'Fast, fragile, deadly bows. Groves earn from woods; a lost battalion refunds 30%.',
     refund: 0.3,
     fortress: 'elf_fortress', resource: 'elf_grove', barracks: 'elf_barracks', range: 'elf_range', stables: 'elf_run',
     army: { pike: 'elf_spears', sword: 'elf_blades', archer: 'elf_archers', cav: 'elf_stags', hero: 'elf_warden' },

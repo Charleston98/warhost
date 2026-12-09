@@ -58,7 +58,7 @@ export class Input {
     this.boxEl = document.createElement('div');
     this.boxEl.className = 'select-box';
     document.body.appendChild(this.boxEl);
-    this.arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, 0xb8ff7a, 1.2, 0.9);
+    this.arrow = new THREE.ArrowHelper(new THREE.Vector3(1, 0, 0), new THREE.Vector3(), 1, 0xffd66b, 1.2, 0.9);
     this.arrow.visible = false;
     scene.add(this.arrow);
 
@@ -335,7 +335,7 @@ export class Input {
     } else this.setSelection([b.id], add);
   }
 
-  private marker(x: number, z: number, color = '#b8ff7a') {
+  private marker(x: number, z: number, color = '#ffd66b') {
     const mesh = new THREE.Mesh(
       new THREE.RingGeometry(0.6, 0.9, 20).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false }),

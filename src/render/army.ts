@@ -59,7 +59,7 @@ export class ArmyView {
       this.meshes.set(id, { fixed, team });
     }
 
-    const ringMat = new THREE.MeshBasicMaterial({ color: '#b8ff7a', transparent: true, opacity: 0.85, depthWrite: false });
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#ffd66b', transparent: true, opacity: 0.9, depthWrite: false });
     this.rings = instanced(new THREE.RingGeometry(0.34, 0.46, 12).rotateX(-Math.PI / 2), ringMat, MAX_SOLDIERS, false);
     this.rings.renderOrder = 1;
 

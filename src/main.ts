@@ -6,15 +6,16 @@ import { buildProps } from './render/props';
 import { buildTerrain } from './render/terrain';
 import { BuildingView } from './render/buildings';
 import { runBattleAi } from './sim/ai';
-import { BUILDING_TYPES } from './sim/buildings';
 import { fortressOf, setupSandbox, setupSkirmish } from './sim/scenario';
 import { SkirmishAi } from './sim/skirmish-ai';
 import { readOptions, showEndScreen, showMainMenu, showPauseMenu } from './ui/menus';
 import { CommandPanel } from './ui/panel';
 import { Spellbook } from './ui/spellbook';
+import { Minimap } from './ui/minimap';
+import { Feed, Notifier } from './ui/feed';
+import { installTips } from './ui/tip';
 import { EffectsView } from './render/effects';
-import { UNIT_TYPES } from './sim/units';
-import { aliveCount, createWorld, DT, hpFraction, isDead, isMoving, isRouting, issue, step, type Battalion } from './sim/world';
+import { aliveCount, createWorld, DT, issue, step } from './sim/world';
 
 const params = new URLSearchParams(location.search);
 const options = readOptions();
@@ -46,12 +47,17 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// A filmic response, a little under-exposed: deeper shadows and calmer colours.
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#9cc3d9');
-scene.fog = new THREE.Fog('#9cc3d9', 90, 220);
-scene.add(new THREE.HemisphereLight('#dfefff', '#5a6b3a', 1.4));
-const sun = new THREE.DirectionalLight('#fff1d6', 2.2);
+// Hazy grey-blue distance, a cool sky and a low warm sun.
+const HAZE = '#a9b4b4';
+scene.background = new THREE.Color(HAZE);
+scene.fog = new THREE.Fog(HAZE, 55, 190);
+scene.add(new THREE.HemisphereLight('#c9d6e6', '#5b5a40', 1.25));
+const sun = new THREE.DirectionalLight('#ffd9a0', 2.6);
 const size = world.map.size;
 sun.position.set(size * 0.5 - 50, 80, size * 0.5 - 30);
 sun.target.position.set(size / 2, 0, size / 2);
@@ -72,38 +78,14 @@ const rts = new RtsCamera(world.map, canvas);
 rts.lookAt(west.x + 6, west.z);
 
 const input = new Input(world, PLAYER, rts.camera, terrain, scene, canvas);
-const selectionEl = document.getElementById('selection')!;
-function status(b: Battalion): string {
-  if (isRouting(b)) return 'routing!';
-  if (b.target !== null) return 'fighting';
-  if (isMoving(b)) return 'marching';
-  return 'idle';
-}
-function updateSelection() {
-  const mine = world.battalions.filter((b) => input.selected.has(b.id) && !isDead(b));
-  const bld = world.buildings.find((b) => b.id === input.selectedBuilding);
-  if (bld) {
-    selectionEl.textContent = BUILDING_TYPES[bld.type].name + (bld.owner === PLAYER ? '' : ' (enemy)');
-    return;
-  }
-  if (!mine.length) {
-    selectionEl.textContent = 'No battalions selected';
-    return;
-  }
-  if (mine.length === 1) {
-    const b = mine[0], u = UNIT_TYPES[b.type];
-    selectionEl.textContent = `${u.name} · ${aliveCount(b)}/${u.soldiers} · health ${Math.round(hpFraction(b) * 100)}% · morale ${Math.max(0, Math.round(b.morale))}% · ${status(b)}`;
-    return;
-  }
-  const byType = new Map<string, number>();
-  for (const b of mine) byType.set(UNIT_TYPES[b.type].name, (byType.get(UNIT_TYPES[b.type].name) ?? 0) + 1);
-  selectionEl.textContent = [...byType].map(([n, c]) => `${c} × ${n}`).join(', ');
-}
-input.onChange = updateSelection;
 const panel = new CommandPanel(world, PLAYER, input);
 input.onGhost = (type, x, z, ok) => buildingView.showGhost(world, type, x, z, ok);
 input.onNotice = (text) => panel.say(text);
 const spellbook = new Spellbook(world, PLAYER, input);
+installTips();
+const feed = new Feed();
+const notifier = new Notifier(feed, PLAYER);
+const minimap = new Minimap(world, PLAYER, rts, () => [...input.selected]);
 spellbook.onFocusHero = (hero) => {
   input.setSelection([hero.id]);
   rts.lookAt(hero.x, hero.z);
@@ -205,6 +187,8 @@ function frame(now: number) {
   panel.update();
   effects.update(world, acc / DT);
   spellbook.update();
+  minimap.update(now);
+  notifier.update(world);
   renderer.render(scene, rts.camera);
 
   frames++;
@@ -214,7 +198,6 @@ function frame(now: number) {
     fpsTime = now;
     const alive = world.battalions.reduce((n, b) => n + aliveCount(b), 0);
     statsEl.textContent = `${fps.toFixed(0)} fps · ${alive} soldiers · sim ${simMs.toFixed(2)} ms · tick ${world.tick}`;
-    updateSelection();
   }
   requestAnimationFrame(frame);
 }
