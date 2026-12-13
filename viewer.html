@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Model viewer — War of the Realms</title>
+<style>html,body{color:#e8dcc0;background:#1b1f26;height:100%;margin:0;font:13px/1.4 system-ui,sans-serif;overflow:hidden}canvas{width:100vw;height:100vh;display:block}#ui{-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);background:#0009;border:1px solid #fff3;border-radius:8px;width:230px;padding:10px 12px;position:fixed;top:12px;left:12px}#ui h1{letter-spacing:.06em;text-transform:uppercase;color:#e8c877;margin:0 0 8px;font-size:13px}#ui label{justify-content:space-between;align-items:center;gap:8px;margin:4px 0;display:flex}#ui select,#ui input[type=color]{color:#eee;background:#222;border:1px solid #555;border-radius:4px;max-width:130px}#info{color:#9ab;margin-top:8px;font-size:12px}button{color:#eee;cursor:pointer;background:#333;border:1px solid #666;border-radius:4px;padding:3px 8px}</style>  <script type="module" crossorigin src="./assets/viewer-Kmixfk08.js"></script>
+  <link rel="modulepreload" crossorigin href="./assets/preload-helper-DRvfxHwN.js">
+  <link rel="modulepreload" crossorigin href="./assets/rolldown-runtime-BLXQ4ufn.js">
+  <link rel="modulepreload" crossorigin href="./assets/map-aH5FyJTR.js">
+  <link rel="modulepreload" crossorigin href="./assets/models-BC57K5rx.js">
+  <link rel="modulepreload" crossorigin href="./assets/paint-Dw0By3wf.js">
+  <link rel="modulepreload" crossorigin href="./assets/GLTFLoader-x1G44Wvt.js">
+  <link rel="modulepreload" crossorigin href="./assets/units-BCp4qfp4.js">
+</head>
+<body><canvas id="c"></canvas>
+<div id="ui"><h1>Model viewer</h1>
+<label>Unit <select id="unit"></select></label>
+<label>Compare <select id="cmp"><option value="">(none)</option></select></label>
+<div style="margin:6px 0;padding:6px;border:1px dashed #fff4;border-radius:6px">
+<button id="imp">Import GLB…</button> <span style="color:#9ab">or drop a file</span><input type="file" id="file" accept=".glb,.gltf" style="display:none">
+<div><button id="sheet">Build from knight sheet</button></div>
+<label>Facing <select id="face"><option value="0">+X (game)</option><option value="1.5708">+Z</option><option value="-1.5708">-Z</option><option value="3.1416">-X</option></select></label>
+<label>Height <input type="number" id="hgt" value="1.5" step="0.05" min="0.3" max="4" style="width:60px"></label>
+<label>Split parts <input type="checkbox" id="split" checked></label>
+<label>Unlit colours <input type="checkbox" id="flatcol"></label>
+<div id="impinfo" style="color:#9ab;font-size:12px"></div></div>
+<label>Textures <input type="checkbox" id="tex" checked></label>
+<label>Tex size <input type="range" id="tsize" min="0.15" max="3" step="0.05" value="0.7" style="width:110px"></label>
+<label>Tex strength <input type="range" id="tamt" min="0" max="2" step="0.05" value="0.7" style="width:110px"></label>
+<label>Wireframe <input type="checkbox" id="wire"></label>
+<label>Turntable <input type="checkbox" id="spin" checked></label>
+<label>Animate <select id="anim"><option>idle</option><option>walk</option><option>attack</option></select></label>
+<label>Far model <input type="checkbox" id="far"></label>
+<label>Team <input type="color" id="team" value="#2a55c8"></label>
+<label>Light <select id="light"><option>day</option><option>dusk</option><option>flat</option></select></label>
+<label>Background <select id="bg"><option>sky</option><option>dark</option><option>grass</option></select></label>
+<div><button id="shot">Save PNG</button></div>
+<div id="info"></div></div></body></html>
